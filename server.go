@@ -374,6 +374,18 @@ func newServer(port int) http.Handler {
 		n := queueVideos(req.Keys, true)
 		writeJSON(w, map[string]any{"queued": n})
 	})
+	mux.HandleFunc("/api/videos/pause", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Key    string `json:"key"`
+			Cancel bool   `json:"cancel"`
+		}
+		if readBody(r, &req) != nil || req.Key == "" {
+			writeErr(w, 400, "طلب غير صالح")
+			return
+		}
+		pauseVideo(req.Key, req.Cancel)
+		writeJSON(w, map[string]any{"ok": true})
+	})
 	mux.HandleFunc("/api/videos/stop", func(w http.ResponseWriter, r *http.Request) {
 		stopVideos()
 		writeJSON(w, map[string]any{"ok": true})

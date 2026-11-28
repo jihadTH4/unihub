@@ -486,7 +486,7 @@ let VID = null, vidTimer = null, vidFilter = "all";
 const vidModes = { auto: "تلقائي", manual: "يدوي", off: "إيقاف" };
 const vidStatus = {
   new: ["gray", "download", "لم يُنزّل"], queued: ["blue", "clock", "في الانتظار"], downloading: ["gold", "download", "جارٍ التنزيل"],
-  done: ["green", "check", "على جهازك"], error: ["red", "alert", "تعذّر"], hidden: ["gray", "eye-off", "متجاهل"], missing: ["amber", "alert", "نُقل أو حُذف"],
+  done: ["green", "check", "على جهازك"], paused: ["amber", "pause", "متوقف مؤقتاً"], error: ["red", "alert", "تعذّر"], hidden: ["gray", "eye-off", "متجاهل"], missing: ["amber", "alert", "نُقل أو حُذف"],
 };
 function speedTxt(b) { return b > 0 ? size(b) + "/ث" : ""; }
 function etaTxt(p) {
@@ -551,15 +551,18 @@ views.videos = (v) => {
         ${yt ? `<div class="vid-thumb" data-vwatch="${esc(it.key)}" title="مشاهدة على يوتيوب"><img loading="lazy" alt="" src="https://i.ytimg.com/vi/${esc(yt)}/mqdefault.jpg" onerror="this.remove()">${ic("play")}</div>`
           : `<div class="vid-ic ${it.status === "done" ? "ok" : it.status === "link" ? "link" : ""}">${ic(icon)}</div>`}
         <div class="body"><div class="title" dir="auto">${esc(it.name || "بدون عنوان")}</div>
-          <div class="meta"><span class="pill ${cls}">${ic(icn)}${live ? pct + "%" : txt}</span>${it.watched ? `<span class="pill green">${ic("check")}شاهدته</span>` : ""}${it.source && it.status !== "link" ? esc(srcName[it.source] || "") + SEP : ""}${it.section && !it.folderId ? esc(it.section) + SEP : ""}${it.folder ? `<span dir="auto">${esc(it.folder)}</span>` + SEP : ""}${it.size ? `<span dir="ltr">${esc(size(it.size))}</span>` : ""}${it.updated ? SEP + "نسخة محدثة" : ""}</div>
+          <div class="meta"><span class="pill ${cls}">${ic(icn)}${live ? pct + "%" : txt}${!live && it.partSize > 0 && it.size > 0 && it.status !== "done" ? " · " + Math.min(99, Math.floor((it.partSize / it.size) * 100)) + "%" : ""}</span>${it.watched ? `<span class="pill green">${ic("check")}شاهدته</span>` : ""}${it.source && it.status !== "link" ? esc(srcName[it.source] || "") + SEP : ""}${it.section && !it.folderId ? esc(it.section) + SEP : ""}${it.folder ? `<span dir="auto">${esc(it.folder)}</span>` + SEP : ""}${it.size ? `<span dir="ltr">${esc(size(it.size))}</span>` : ""}${it.updated ? SEP + "نسخة محدثة" : ""}</div>
           ${live ? `<div class="progress"><i style="width:${pct}%"></i></div><div class="meta" style="margin-top:4px">${p.done ? `<span dir="ltr">${esc(size(p.done))}</span>${p.total ? ` من <span dir="ltr">${esc(size(p.total))}</span>` : ""}` : "جارٍ البدء…"}${p.speed ? SEP + `<span dir="ltr">${esc(speedTxt(p.speed))}</span>` : ""}${etaTxt(p) ? SEP + etaTxt(p) : ""}</div>` : ""}
           ${it.error && (it.status === "error" || it.status === "link") ? `<div class="snip">${esc(it.error)}</div>` : ""}</div>
         <div class="actions">
           ${it.status === "done" ? `<button class="btn sm ghost" data-reveal="${esc(it.localPath)}" title="إظهار في المجلد">${ic("folder")}</button>` : ""}
           ${watch ? `<button class="btn sm ${it.status === "link" ? "" : "ghost"}" data-vwatch="${esc(it.key)}" title="فتح في المتصفح">${ic("external")}${it.status === "link" ? "مشاهدة" : ""}</button>` : ""}
           ${it.status === "link" ? `<button class="btn sm ghost" data-vseen="${esc(it.key)}" data-on="${it.watched ? 0 : 1}" title="${it.watched ? "إلغاء علامة «شاهدته»" : "علّمه «شاهدته»"}">${ic(it.watched ? "eye-off" : "check")}</button>` : ""}
-          ${["new", "error", "missing"].includes(it.status) ? `<button class="btn sm" data-vget="${esc(it.key)}">${ic("download")}تنزيل</button>` : ""}
-          ${["new", "error", "link"].includes(it.status) ? `<button class="btn sm ghost" data-vhide="${esc(it.key)}" title="تجاهل">${ic("eye-off")}</button>` : ""}
+          ${it.status === "downloading" || it.status === "queued" ? `<button class="btn sm" data-vpause="${esc(it.key)}" title="إيقاف مؤقت: يُحفظ ما نزل ويُستكمل لاحقاً">${ic("pause")}إيقاف مؤقت</button>` : ""}
+          ${it.status === "paused" || (it.status === "new" && it.partSize > 0) ? `<button class="btn sm primary" data-vget="${esc(it.key)}" title="استكمال التنزيل من حيث توقف">${ic("play")}استئناف</button>` : ""}
+          ${["new", "error", "missing"].includes(it.status) && !(it.status === "new" && it.partSize > 0) ? `<button class="btn sm" data-vget="${esc(it.key)}">${ic("download")}تنزيل</button>` : ""}
+          ${["downloading", "queued", "paused"].includes(it.status) || it.partSize > 0 ? `<button class="btn sm ghost danger" data-vcancel="${esc(it.key)}" title="إلغاء التنزيل وحذف الجزء الذي نزل">${ic("x")}إلغاء</button>` : ""}
+          ${["new", "error", "link"].includes(it.status) && !(it.partSize > 0) ? `<button class="btn sm ghost" data-vhide="${esc(it.key)}" title="تجاهل">${ic("eye-off")}</button>` : ""}
           ${it.manual && !it.folderId && it.status !== "done" ? `<button class="btn sm ghost danger" data-vrm="${esc(it.key)}" title="إزالة الرابط">${ic("trash")}</button>` : ""}
           ${it.status === "hidden" ? `<button class="btn sm ghost" data-vshow="${esc(it.key)}">إظهار</button>` : ""}
         </div></div>`;
@@ -601,7 +604,15 @@ views.videos = (v) => {
     </div>
     <div class="row wrap" style="margin:18px 0 14px"><div class="seg" id="v-filter">${[["all", "الكل"], ["todo", "غير منزّلة"], ["done", "على جهازي"], ["links", "للمشاهدة أونلاين"], ["hidden", "متجاهلة"]].map(([k, t]) => `<button data-f="${k}" class="${vidFilter === k ? "on" : ""}">${t}</button>`).join("")}</div>
       ${VID.resolving ? `<span class="muted small">${ic("refresh")}جارٍ قراءة الروابط…</span>` : folders.length ? `<button class="btn sm ghost" id="v-recheck">${ic("refresh")}فحص مجلدات Drive الآن</button>` : ""}</div>
-    ${Object.entries(groups).map(([course, list]) => { const b = courseBody(course, list); return b ? `<div class="card" style="margin-bottom:16px">${cardHead("book", esc(course), `<span class="pill gray">${list.length}</span>`)}${b}</div>` : ""; }).join("")
+    ${Object.entries(groups).map(([course, list]) => {
+      const b = courseBody(course, list);
+      if (!b) return "";
+      // «تنزيل الكل» for this course only: everything not downloaded yet (paused ones continue where they stopped)
+      const get = items.filter((i) => i.course === course && ["new", "error", "paused"].includes(i.status)).map((i) => i.key);
+      const busy = items.filter((i) => i.course === course && ["queued", "downloading"].includes(i.status)).length;
+      const extra = `<div class="row" style="gap:8px">${busy ? `<span class="pill blue">${ic("download")}${busy} قيد التنزيل</span>` : ""}${get.length ? `<button class="btn sm primary" data-vgetall="${esc(get.join(","))}" data-course-name="${esc(course)}" title="تنزيل كل ما لم يُنزّل من هذه المادة">${ic("download")}تنزيل الكل (${get.length})</button>` : ""}<span class="pill gray">${list.length}</span></div>`;
+      return `<div class="card" style="margin-bottom:16px">${cardHead("book", esc(course), extra)}${b}</div>`;
+    }).join("")
       || `<div class="card">${empty("video", mode === "off" ? "جلب الفيديوهات متوقف. اختر «تلقائي» أو «يدوي»" : items.length ? "لا شيء هنا" : "لم يُعثر على فيديوهات بعد")}
         ${mode !== "off" && !items.length ? `<p class="hint" style="text-align:center;max-width:520px;margin:0 auto 6px">يبحث البرنامج في كل مادة عن ملفات الفيديو وروابط يوتيوب وGoogle Drive وZoom. إذا كان الدكتور يرسل الروابط في مجموعة واتساب أو تيليجرام، أضفها بزر «إضافة رابط».</p>` : ""}</div>`}`;
     $("#v-add").addEventListener("click", addVideoLink);
@@ -617,13 +628,21 @@ views.videos = (v) => {
   };
   // one click handler for the rows (they are redrawn every second while downloading)
   v.onclick = async (e) => {
-    const b = e.target.closest("[data-vget],[data-vgetall],[data-vhide],[data-vshow],[data-vwatch],[data-vseen],[data-vrm]");
+    const b = e.target.closest("[data-vget],[data-vgetall],[data-vhide],[data-vshow],[data-vwatch],[data-vseen],[data-vrm],[data-vpause],[data-vcancel]");
     if (!b) return;
     e.stopPropagation();
     const d = b.dataset;
     try {
-      if (d.vget) await api("/api/videos/get", { keys: [d.vget] });
-      else if (d.vgetall) { await api("/api/videos/get", { keys: d.vgetall.split(",") }); toast("بدأ تنزيل ملفات المجلد", "download"); }
+      if (d.vpause) { await api("/api/videos/pause", { key: d.vpause }); toast("أُوقف مؤقتاً. اضغط «استئناف» ليكمل من حيث توقف", "pause"); }
+      else if (d.vcancel) {
+        const it = VID.items.find((i) => i.key === d.vcancel);
+        modal(`<h2>${ic("x")}إلغاء التنزيل</h2><p class="muted" style="margin:12px 0" dir="auto">سيتوقف تنزيل «${esc(it?.name || "")}» ويُحذف الجزء الذي نزل منه، ويبقى في القائمة لتنزّله لاحقاً من البداية.</p>
+          <div class="row"><span class="spacer"></span><button class="btn ghost" data-close>رجوع</button><button class="btn danger" id="vc-ok">إلغاء التنزيل</button></div>`);
+        $("#vc-ok").addEventListener("click", async () => { closeModal(); try { await api("/api/videos/pause", { key: d.vcancel, cancel: true }); toast("أُلغي التنزيل", "x"); } catch (er) { toast(er.message, "alert"); } tick(); });
+        return;
+      }
+      else if (d.vget) await api("/api/videos/get", { keys: [d.vget] });
+      else if (d.vgetall) { const r = await api("/api/videos/get", { keys: d.vgetall.split(",") }); toast(d.courseName ? `بدأ تنزيل ${r.queued} من «${d.courseName}»` : "بدأ تنزيل ملفات المجلد", "download"); }
       else if (d.vhide) await api("/api/videos/hide", { keys: [d.vhide], hide: true });
       else if (d.vshow) await api("/api/videos/hide", { keys: [d.vshow], hide: false });
       else if (d.vseen) await api("/api/videos/watched", { keys: [d.vseen], on: d.on === "1" });

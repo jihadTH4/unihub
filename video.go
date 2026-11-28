@@ -63,6 +63,8 @@ type VideoRec struct {
 	Resolved bool   `json:"resolved,omitempty"`
 	Shortcut bool   `json:"shortcut,omitempty"` // Internet shortcut written to the course folder
 	Prev     string `json:"prev,omitempty"`     // status before it was hidden
+	Part     string `json:"part,omitempty"`     // unfinished download (.part) kept for resuming
+	PartSize int64  `json:"partSize,omitempty"` // filled by videoList
 }
 
 var resolveMu sync.Mutex
@@ -193,6 +195,7 @@ var (
 	vidCancel  context.CancelFunc
 	vidWake    = make(chan struct{}, 1)
 	vidStopped atomic.Bool // set by the stop button, cleared when a new download starts
+	vidAction  string      // what stopped the current download: "" (stop all) | pause | cancel (guarded by vpMu)
 )
 
 func getVideoProgress() VideoProgress {
@@ -220,7 +223,7 @@ func queueVideos(keys []string, retry bool) int {
 		if len(keys) > 0 && !want[r.Key] {
 			continue
 		}
-		ok := r.Status == "new" || (r.Status == "error" && (retry || r.Tries < 3)) || (len(keys) > 0 && r.Status == "hidden" && r.Prev != "link")
+		ok := r.Status == "new" || (r.Status == "error" && (retry || r.Tries < 3)) || (len(keys) > 0 && r.Status == "hidden" && r.Prev != "link") || (len(keys) > 0 && r.Status == "paused")
 		if len(keys) > 0 && r.Status == "done" {
 			if _, err := os.Stat(r.LocalPath); err != nil {
 				ok = true // «تنزيل» on a video the user moved or deleted: download it again
@@ -257,6 +260,49 @@ func stopVideos() {
 	}
 	vpMu.Unlock()
 	saveState()
+}
+
+// pauseVideo stops one video and keeps what was downloaded; «استئناف» continues from there.
+// cancelVideo stops it and throws the unfinished part away (it goes back to «لم يُنزّل»).
+func pauseVideo(key string, cancelIt bool) {
+	stMu.Lock()
+	r := st.Videos[key]
+	if r == nil {
+		stMu.Unlock()
+		return
+	}
+	active := r.Status == "downloading"
+	if !active {
+		switch {
+		case cancelIt && (r.Status == "queued" || r.Status == "paused" || r.Status == "new" || r.Status == "error"):
+			r.Status = "new"
+			removePart(r)
+		case !cancelIt && r.Status == "queued":
+			r.Status = "paused"
+		}
+	}
+	stMu.Unlock()
+	if active {
+		vpMu.Lock()
+		if vidProg.Key == key && vidCancel != nil {
+			vidAction = "pause"
+			if cancelIt {
+				vidAction = "cancel"
+			}
+			vidStopped.Store(true)
+			vidCancel()
+		}
+		vpMu.Unlock()
+	}
+	saveState()
+}
+
+// removePart deletes the program's own unfinished download file (never a finished video).
+func removePart(r *VideoRec) {
+	if r.Part != "" && strings.HasSuffix(r.Part, ".part") {
+		os.Remove(r.Part)
+	}
+	r.Part = ""
 }
 
 func setVideosHidden(keys []string, hide bool) {
@@ -333,10 +379,22 @@ func videoWorker() {
 			}
 			if err := downloadVideo(r); err != nil {
 				stopped := errors.Is(err, context.Canceled)
+				vpMu.Lock()
+				action := vidAction
+				vidAction = ""
+				vpMu.Unlock()
 				stMu.Lock()
 				if x := st.Videos[r.Key]; x != nil {
 					if stopped {
-						x.Status = "new"
+						switch action {
+						case "pause":
+							x.Status = "paused"
+						case "cancel":
+							x.Status = "new"
+							removePart(x)
+						default:
+							x.Status = "new"
+						}
 					} else {
 						x.Status, x.Error = "error", err.Error()
 						x.Tries++
@@ -441,10 +499,17 @@ func downloadVideo(r *VideoRec) error {
 		part = dest + ".part"
 	}
 
+	stMu.Lock()
+	if x := st.Videos[r.Key]; x != nil {
+		x.Part = part
+	}
+	stMu.Unlock()
+
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	vpMu.Lock()
 	vidStopped.Store(false)
+	vidAction = ""
 	vidCancel = cancel
 	vidProg = VideoProgress{Running: true, Key: r.Key, Name: r.Name, Total: r.Size}
 	vpMu.Unlock()
@@ -576,7 +641,7 @@ func downloadVideo(r *VideoRec) error {
 	}
 	stMu.Lock()
 	if x := st.Videos[r.Key]; x != nil {
-		x.Status, x.LocalPath, x.Error, x.Updated = "done", dest, "", false
+		x.Status, x.LocalPath, x.Error, x.Updated, x.Part = "done", dest, "", false, ""
 		x.Name = r.Name
 		if x.Size == 0 {
 			x.Size = done
@@ -602,7 +667,7 @@ func videoCounts() (waiting, active int) {
 			if !r.Watched && time.Since(time.Unix(r.Found, 0)) < 14*24*time.Hour {
 				waiting++
 			}
-		case "new", "error":
+		case "new", "error", "paused":
 			waiting++
 		case "queued", "downloading":
 			active++
@@ -619,6 +684,12 @@ func videoList() []VideoRec {
 	for _, r := range st.Videos {
 		x := *r
 		x.URL = "" // the page does not need it
+		if x.Part != "" && x.Status != "done" {
+			if fi, err := os.Stat(x.Part); err == nil {
+				x.PartSize = fi.Size()
+			}
+		}
+		x.Part = ""
 		if x.Status == "done" {
 			if _, err := os.Stat(x.LocalPath); err != nil {
 				x.Status = "missing" // the user moved or deleted it: never download again by itself
