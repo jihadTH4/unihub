@@ -682,11 +682,13 @@ views.videos = (v) => {
       const live = p.running && p.key === it.key;
       const pct = live && p.total ? Math.min(100, Math.round((p.done / p.total) * 100)) : 0;
       const ext = "." + (it.name.split(".").pop() || "mp4");
-      const yt = it.source === "youtube" && it.key.startsWith("yt:") ? it.key.slice(3) : "";
+      const yt = it.key.startsWith("yt:") ? it.key.slice(3) : "";
+      // never an empty address: the browser would open this app's own page instead of the video
+      const wl = it.link || (yt ? "https://www.youtube.com/watch?v=" + encodeURIComponent(yt) : it.key.startsWith("ytl:") ? "https://www.youtube.com/playlist?list=" + encodeURIComponent(it.key.slice(4)) : "");
       const icon = it.status === "done" ? (it.doc ? "file" : "play") : it.doc ? "file" : /\.(mp3|m4a|aac|wav|ogg|oga|opus)$/i.test(ext) ? "bell" : it.status === "link" ? srcIc(it.source) : "video";
-      const watch = it.status === "link" || (it.link && it.status !== "done" && it.source);
+      const watch = wl && (it.status === "link" || (it.status !== "done" && (it.source || yt)));
       return `<div class="item vid-row ${it.status === "done" ? "clickable" : ""} ${it.watched ? "watched" : ""}" data-key="${esc(it.key)}" ${it.status === "done" ? `data-open="${esc(it.localPath)}"` : ""}>
-        ${yt ? `<a class="vid-thumb" href="${esc(it.link)}" target="_blank" rel="noopener" data-vwatch="${esc(it.key)}" title="مشاهدة على يوتيوب"><img loading="lazy" alt="" src="https://i.ytimg.com/vi/${esc(yt)}/mqdefault.jpg" onerror="this.remove()">${ic("play")}</a>`
+        ${yt ? `<a class="vid-thumb" href="${esc(wl)}" target="_blank" rel="noopener" data-vwatch="${esc(it.key)}" title="مشاهدة على يوتيوب"><img loading="lazy" alt="" src="https://i.ytimg.com/vi/${esc(yt)}/mqdefault.jpg" onerror="this.remove()">${ic("play")}</a>`
           : `<div class="vid-ic ${it.status === "done" ? "ok" : it.status === "link" ? "link" : ""}">${ic(icon)}</div>`}
         <div class="body"><div class="title" dir="auto">${esc(it.name || "بدون عنوان")}</div>
           <div class="meta"><span class="pill ${cls}">${ic(icn)}${live ? pct + "%" : txt}${!live && it.partSize > 0 && it.size > 0 && it.status !== "done" ? " · " + Math.min(99, Math.floor((it.partSize / it.size) * 100)) + "%" : ""}</span>${it.watched ? `<span class="pill green">${ic("check")}شاهدته</span>` : ""}${it.source && it.status !== "link" ? esc(srcName[it.source] || "") + SEP : ""}${it.section && !it.folderId ? esc(it.section) + SEP : ""}${it.folder ? `<span dir="auto">${esc(it.folder)}</span>` + SEP : ""}${it.size ? `<span dir="ltr">${esc(size(it.size))}</span>` : ""}${it.updated ? SEP + "نسخة محدثة" : ""}${it.count ? SEP + `${it.count} فيديو في القائمة، تجدها أدناه` : ""}</div>
@@ -694,7 +696,7 @@ views.videos = (v) => {
           ${it.error && (it.status === "error" || it.status === "link") ? `<div class="snip">${esc(it.error)}</div>` : ""}</div>
         <div class="actions">
           ${it.status === "done" ? `<button class="btn sm ghost" data-reveal="${esc(it.localPath)}" title="إظهار في المجلد">${ic("folder")}</button>` : ""}
-          ${watch ? `<a class="btn sm ${it.status === "link" ? "" : "ghost"}" href="${esc(it.link)}" target="_blank" rel="noopener" data-vwatch="${esc(it.key)}" title="فتح في المتصفح">${ic("external")}${it.status === "link" || ["youtube", "vimeo", "zoom"].includes(it.source) ? "مشاهدة" : ""}</a>` : ""}
+          ${watch ? `<a class="btn sm ${it.status === "link" ? "" : "ghost"}" href="${esc(wl)}" target="_blank" rel="noopener" data-vwatch="${esc(it.key)}" title="فتح في المتصفح">${ic("external")}${it.status === "link" || yt || ["youtube", "vimeo", "zoom"].includes(it.source) ? "مشاهدة" : ""}</a>` : ""}
           ${it.status === "link" ? `<button class="btn sm ghost" data-vseen="${esc(it.key)}" data-on="${it.watched ? 0 : 1}" title="${it.watched ? "إلغاء علامة «شاهدته»" : "علّمه «شاهدته»"}">${ic(it.watched ? "eye-off" : "check")}</button>` : ""}
           ${it.status === "downloading" || it.status === "queued" ? `<button class="btn sm" data-vpause="${esc(it.key)}" title="إيقاف مؤقت: يُحفظ ما نزل ويُستكمل لاحقاً">${ic("pause")}إيقاف مؤقت</button>` : ""}
           ${it.status === "paused" || (it.status === "new" && it.partSize > 0) ? `<button class="btn sm primary" data-vget="${esc(it.key)}" title="استكمال التنزيل من حيث توقف">${ic("play")}استئناف</button>` : ""}

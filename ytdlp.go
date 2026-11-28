@@ -761,6 +761,7 @@ func enableYTDownloads() {
 			n++
 		}
 	}
+	n += repairVideoLinks()
 	for _, r := range st.Videos {
 		if !ytdlpSupported() || !ytSource(r.Source) || strings.HasPrefix(r.Key, "ytl:") {
 			continue
@@ -776,6 +777,53 @@ func enableYTDownloads() {
 	if n > 0 {
 		saveState()
 	}
+}
+
+// repairVideoLinks fills in the page address and source of link items that lost them: a «مشاهدة»
+// button with an empty address opened the app's own page instead of the video. The key keeps the id.
+// Caller holds stMu.
+func repairVideoLinks() int {
+	n := 0
+	for _, r := range st.Videos {
+		if r.Link != "" && r.Source != "" {
+			continue
+		}
+		var li linkInfo
+		ok := false
+		if strings.HasPrefix(r.URL, "http") {
+			li, ok = classifyLink(r.URL)
+		}
+		if !ok {
+			k, id, _ := strings.Cut(r.Key, ":")
+			if id == "" || strings.HasPrefix(id, "/") {
+				continue // a Moodle file (its key is an address)
+			}
+			switch k {
+			case "yt":
+				li, ok = ytInfo(id), true
+			case "ytl":
+				li, ok = linkInfo{Src: SrcYouTube, Kind: "playlist", ID: id, URL: "https://www.youtube.com/playlist?list=" + id}, true
+			case "vimeo":
+				li, ok = linkInfo{Src: SrcVimeo, ID: id, URL: "https://vimeo.com/" + id}, true
+			case "gd":
+				li, ok = linkInfo{Src: SrcDrive, Kind: "file", ID: id, URL: "https://drive.google.com/file/d/" + id + "/view"}, true
+			}
+		}
+		if !ok || li.key() != r.Key && !strings.HasPrefix(r.Key, li.Src+":") {
+			continue
+		}
+		if r.Source == "" {
+			r.Source = li.Src
+		}
+		if r.Link == "" {
+			r.Link = li.URL
+		}
+		n++
+	}
+	if n > 0 {
+		log.Printf("video links repaired: %d", n)
+	}
+	return n
 }
 
 // ytToolsInfo is shown on the videos page (polled every second, so it never walks folders).
@@ -807,6 +855,9 @@ func videoDiag() string {
 			src = "moodle"
 		}
 		m[src+"/"+r.Status]++
+		if r.Source != "" && r.Link == "" {
+			m["بلا-رابط"]++
+		}
 	}
 	stMu.RUnlock()
 	var parts []string
