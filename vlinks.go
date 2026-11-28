@@ -195,6 +195,9 @@ func (li linkInfo) key() string {
 
 // downloadable: Drive files and direct media links; the rest are watched online.
 func (li linkInfo) downloadable() bool {
+	if ytSource(li.Src) && li.Kind != "playlist" {
+		return ytdlpSupported() // computer: yt-dlp; phone: watch online
+	}
 	return (li.Src == SrcDrive && li.Kind == "file") || li.Src == SrcWeb
 }
 
@@ -296,6 +299,14 @@ func addLink(courseID int, course, section, title, raw string, manual bool) bool
 		if li.Src == SrcWeb && !isMedia(r.Name) {
 			if pu, err := url.Parse(li.URL); err == nil {
 				r.Name += filepath.Ext(pu.Path)
+			}
+		}
+		if ytSource(li.Src) {
+			if li.Src != SrcYouTube || (manual && title != "") {
+				r.Resolved = true // YouTube titles come from oEmbed unless the user typed one
+			}
+			if r.Name == "" && li.Src != SrcYouTube {
+				r.Name = sourceName(li.Src)
 			}
 		}
 	} else if li.Src == SrcYouTube && manual && title != "" {

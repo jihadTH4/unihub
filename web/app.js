@@ -138,13 +138,130 @@ function applyTheme(t, save) {
   if (save) api("/api/settings", { theme: t }).catch(() => {});
   syncBars();
 }
+/* ---- colour themes and fonts ----
+   Every theme is generated from a few numbers (hue and saturation of the background family and of
+   the accent), giving a light and a dark version that follow the light/auto/dark switch. Themes
+   marked "dark" are always dark. The CSS is cached in localStorage so the page opens in the right
+   colours before the script runs (see the head script in index.html). */
+const PALETTES = [
+  { k: "", t: "كلاسيكي", d: "كحلي وذهبي", h: 230, s: 50, a: 39, as: 55 },
+  { k: "royal", t: "الأزرق الملكي", h: 224, s: 58, a: 214, as: 85 },
+  { k: "ocean", t: "المحيط", h: 205, s: 62, a: 42, as: 92 },
+  { k: "teal", t: "فيروزي", h: 188, s: 48, a: 178, as: 66 },
+  { k: "emerald", t: "زمردي", h: 162, s: 42, a: 152, as: 58 },
+  { k: "forest", t: "الغابة", h: 135, s: 26, a: 44, as: 62 },
+  { k: "olive", t: "زيتوني", h: 75, s: 22, a: 85, as: 48 },
+  { k: "sand", t: "رملي", h: 36, s: 32, a: 26, as: 62 },
+  { k: "coffee", t: "قهوة", h: 24, s: 26, a: 30, as: 48 },
+  { k: "sunset", t: "الغروب", h: 16, s: 40, a: 22, as: 85 },
+  { k: "crimson", t: "قرمزي", h: 355, s: 40, a: 2, as: 68 },
+  { k: "maroon", t: "عنابي", h: 345, s: 46, a: 36, as: 62 },
+  { k: "rose", t: "وردي", h: 335, s: 36, a: 338, as: 66 },
+  { k: "lavender", t: "لافندر", h: 252, s: 34, a: 318, as: 46 },
+  { k: "violet", t: "بنفسجي", h: 266, s: 42, a: 272, as: 62 },
+  { k: "slate", t: "رمادي هادئ", h: 215, s: 12, a: 205, as: 30 },
+  { k: "mono", t: "أبيض وأسود", h: 0, s: 0, a: 0, as: 0 },
+  { k: "midnight", t: "منتصف الليل", d: "داكن دائماً", h: 232, s: 40, a: 196, as: 80, dark: true },
+  { k: "oled", t: "أسود كامل", d: "داكن دائماً، يوفّر بطارية الجوال", h: 0, s: 0, a: 39, as: 60, dark: true, black: true },
+  { k: "dracula", t: "دراكولا", d: "داكن دائماً", h: 250, s: 22, a: 290, as: 80, dark: true },
+];
+const hsl = (h, s, l, a) => a == null ? `hsl(${h} ${s}% ${l}%)` : `hsl(${h} ${s}% ${l}% / ${a})`;
+function paletteVars(p, dark) {
+  const { h, s, a, as } = p, gray = s === 0 && as === 0;
+  if (!dark) return {
+    "--bg": hsl(h, s * 0.35, 96), "--surface": "#ffffff", "--surface-2": hsl(h, s * 0.3, 98.3),
+    "--ink": hsl(h, Math.min(40, s * 0.7), 13), "--ink-2": hsl(h, s * 0.35, 29), "--muted": hsl(h, s * 0.16, 50),
+    "--line": hsl(h, s * 0.28, 89), "--line-2": hsl(h, s * 0.3, 93.5),
+    "--navy": hsl(h, s, 17), "--primary": hsl(h, s, 18), "--primary-ink": "#ffffff", "--primary-hover": hsl(h, s, 26),
+    "--gold": gray ? hsl(0, 0, 25) : hsl(a, as, 44), "--gold-2": gray ? hsl(0, 0, 55) : hsl(a, as, 60),
+    "--gold-soft": gray ? hsl(0, 0, 93) : hsl(a, as, 94), "--gold-ink": gray ? hsl(0, 0, 18) : hsl(a, as, 31),
+    "--mark": gray ? hsl(50, 90, 80) : hsl(a, Math.max(as, 60), 84),
+    "--side": hsl(h, s, 15), "--side-2": hsl(h, s, 10.5), "color-scheme": "light",
+  };
+  const bg = p.black ? "#000000" : hsl(h, s * 0.5, 7), sf = p.black ? hsl(h, 0, 7) : hsl(h, s * 0.42, 11);
+  return {
+    "--bg": bg, "--surface": sf, "--surface-2": p.black ? hsl(0, 0, 4.5) : hsl(h, s * 0.42, 9),
+    "--ink": hsl(h, s * 0.3, 93), "--ink-2": hsl(h, s * 0.25, 80), "--muted": hsl(h, s * 0.2, 60),
+    "--line": p.black ? hsl(0, 0, 16) : hsl(h, s * 0.4, 19), "--line-2": p.black ? hsl(0, 0, 11) : hsl(h, s * 0.4, 15),
+    "--navy": hsl(h, s, 17),
+    "--gold": gray ? hsl(0, 0, 80) : hsl(a, as, 64), "--gold-2": gray ? hsl(0, 0, 90) : hsl(a, as, 76),
+    "--gold-soft": gray ? hsl(0, 0, 100, 0.1) : hsl(a, as, 64, 0.13), "--gold-ink": gray ? hsl(0, 0, 88) : hsl(a, as, 72),
+    "--primary": gray ? hsl(0, 0, 92) : `linear-gradient(135deg, ${hsl(a, as, 76)}, ${hsl(a, as, 54)})`,
+    "--primary-ink": hsl(h, s, 9), "--primary-hover": gray ? hsl(0, 0, 100) : `linear-gradient(135deg, ${hsl(a, as, 82)}, ${hsl(a, as, 60)})`,
+    "--mark": gray ? hsl(50, 90, 60, 0.35) : hsl(a, as, 70, 0.35),
+    "--side": p.black ? "#050505" : hsl(h, s * 0.6, 9), "--side-2": p.black ? "#000000" : hsl(h, s * 0.6, 6),
+    "--shadow-sm": "none", "--shadow": "0 1px 0 rgba(255,255,255,.02) inset, 0 10px 30px -16px rgba(0,0,0,.6)", "color-scheme": "dark",
+  };
+}
+const varsCSS = (o) => Object.entries(o).map(([k, v]) => `${k}:${v}`).join(";");
+function paletteCSS(k) {
+  const p = PALETTES.find((x) => x.k === k);
+  if (!p || !k) return "";
+  const sel = `:root:root[data-palette="${k}"]`, L = varsCSS(paletteVars(p, p.dark)), D = varsCSS(paletteVars(p, true));
+  if (p.dark) return `${sel}{${D}}`;
+  return `${sel}{${L}}${sel}[data-theme="dark"]{${D}}@media (prefers-color-scheme: dark){${sel}:not([data-theme="light"]){${D}}}`;
+}
+// fonts: the device's own fonts, plus Arabic web fonts (Google Fonts, downloaded once when chosen)
+const FONTS = [
+  { k: "", t: "خط النظام", f: `"Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, "Noto Sans Arabic", Tahoma, sans-serif` },
+  { k: "tahoma", t: "Tahoma", f: `Tahoma, "Segoe UI", sans-serif` },
+  { k: "naskh", t: "نسخ تقليدي", f: `"Noto Naskh Arabic", "Traditional Arabic", "Simplified Arabic", "Times New Roman", serif` },
+  { k: "cairo", t: "Cairo", g: "Cairo:wght@400;600;700" },
+  { k: "tajawal", t: "Tajawal", g: "Tajawal:wght@400;500;700" },
+  { k: "almarai", t: "Almarai", g: "Almarai:wght@400;700" },
+  { k: "plex", t: "IBM Plex", g: "IBM+Plex+Sans+Arabic:wght@400;500;600;700", n: "IBM Plex Sans Arabic" },
+  { k: "kufi", t: "Noto Kufi", g: "Noto+Kufi+Arabic:wght@400;600;700", n: "Noto Kufi Arabic" },
+  { k: "readex", t: "Readex Pro", g: "Readex+Pro:wght@400;600;700", n: "Readex Pro" },
+  { k: "changa", t: "Changa", g: "Changa:wght@400;600;700" },
+  { k: "messiri", t: "El Messiri", g: "El+Messiri:wght@400;600;700", n: "El Messiri" },
+  { k: "rubik", t: "Rubik", g: "Rubik:wght@400;600;700" },
+  { k: "amiri", t: "Amiri", g: "Amiri:wght@400;700" },
+];
+const fontFamily = (f) => f.f || `"${f.n || f.t}", "Segoe UI", Tahoma, sans-serif`;
+const fontLink = (f, text) => `https://fonts.googleapis.com/css2?family=${f.g}&display=swap${text ? "&text=" + encodeURIComponent(text) : ""}`;
+function loadFont(f, text) {
+  if (!f?.g) return;
+  const id = "gf-" + f.k + (text ? "-p" : "");
+  if (document.getElementById(id)) return;
+  const l = document.createElement("link");
+  l.id = id; l.rel = "stylesheet"; l.href = fontLink(f, text);
+  document.head.appendChild(l);
+}
+const LOOK_DEFAULT = { palette: "", font: "", scale: 100, lh: "" };
+function lookPref() {
+  try { return { ...LOOK_DEFAULT, ...JSON.parse(localStorage.getItem("uh-look") || "{}") }; } catch (e) { return { ...LOOK_DEFAULT }; }
+}
+// applyLook sets the colour theme, font, text size and line spacing; save=true also stores it in the settings
+function applyLook(o, save) {
+  const L = { ...lookPref(), ...o };
+  const f = FONTS.find((x) => x.k === L.font) || FONTS[0];
+  if (!PALETTES.some((p) => p.k === L.palette)) L.palette = "";
+  L.scale = Math.min(140, Math.max(80, +L.scale || 100));
+  let css = paletteCSS(L.palette);
+  if (f.k) css += `:root body,:root button,:root input,:root select,:root textarea{font-family:${fontFamily(f)}}`;
+  css += `:root{--uz:${L.scale / 100};--lh:${L.lh === "relaxed" ? 1.9 : L.lh === "compact" ? 1.5 : 1.65}}`;
+  if (L.palette) H.dataset.palette = L.palette; else delete H.dataset.palette;
+  let el = document.getElementById("look-css");
+  if (!el) { el = document.createElement("style"); el.id = "look-css"; document.head.appendChild(el); }
+  el.textContent = css;
+  loadFont(f);
+  try {
+    localStorage.setItem("uh-look", JSON.stringify(L));
+    localStorage.setItem("uh-look-css", css);
+    localStorage.setItem("uh-look-font", f.g ? fontLink(f) : "");
+  } catch (e) {}
+  if (save) api("/api/settings", { palette: L.palette, font: L.font, fontScale: L.scale, lineHeight: L.lh }).catch(() => {});
+  syncBars();
+  return L;
+}
+const rgbHex = (c) => { const m = String(c).match(/\d+(\.\d+)?/g); return m && m.length >= 3 ? "#" + m.slice(0, 3).map((x) => Math.round(+x).toString(16).padStart(2, "0")).join("") : ""; };
 // inside the Android app: colour the phone's status and navigation bars like the page
 function syncBars() {
   if (!window.UniHubApp?.setBars) return;
   requestAnimationFrame(() => {
     const cs = getComputedStyle(document.documentElement);
     const dark = cs.colorScheme.trim() === "dark";
-    try { window.UniHubApp.setBars(dark ? "#0a0d19" : "#f5f3ee", dark); } catch (e) {}
+    try { window.UniHubApp.setBars(rgbHex(getComputedStyle(document.body).backgroundColor) || (dark ? "#0a0d19" : "#f5f3ee"), dark); } catch (e) {}
   });
 }
 $$("[data-theme-set]").forEach((b) => b.addEventListener("click", () => applyTheme(b.dataset.themeSet, true)));
@@ -250,8 +367,13 @@ $("#btn-sync").addEventListener("click", async () => {
 
 const views = {};
 let lastHTML = "";
+// is a finger or mouse button down? live pages wait before redrawing so a click is never lost
+const PTR = { down: false, at: 0 };
+document.addEventListener("pointerdown", () => { PTR.down = true; PTR.at = Date.now(); }, true);
+for (const ev of ["pointerup", "pointercancel"]) document.addEventListener(ev, () => { PTR.down = false; PTR.at = Date.now(); }, true);
 function render(fresh) {
   if (!S) return;
+  if (!fresh && (PTR.down || Date.now() - PTR.at < 700)) return;
   const v = $("#view");
   const fn = views[current] || views.home;
   if (fresh || !["search", "import", "settings", "setup", "course", "feedback", "links", "images", "videos", "calendar"].includes(current)) {
@@ -531,10 +653,12 @@ views.videos = (v) => {
     const visible = items.filter((i) => i.status !== "hidden");
     const waiting = items.filter((i) => i.status === "new" || i.status === "error").length;
     const done = items.filter((i) => i.status === "done");
-    const links = visible.filter((i) => i.status === "link");
+    // watched online: links, plus YouTube/Vimeo/Zoom videos not downloaded (the computer can download them too)
+    const online = (i) => i.status === "link" || (["youtube", "vimeo", "zoom"].includes(i.source) && !["done", "hidden"].includes(i.status));
+    const links = visible.filter(online);
     const total = done.reduce((s, i) => s + (i.size || 0), 0);
     const shown = items.filter((i) => vidFilter === "all" ? i.status !== "hidden" : vidFilter === "todo" ? !["done", "hidden", "link"].includes(i.status)
-      : vidFilter === "done" ? i.status === "done" : vidFilter === "links" ? i.status === "link" : i.status === "hidden");
+      : vidFilter === "done" ? i.status === "done" : vidFilter === "links" ? online(i) : i.status === "hidden");
     const groups = {};
     for (const it of shown) (groups[it.course] = groups[it.course] || []).push(it);
     if (vidFilter === "all") for (const f of folders) groups[f.course] = groups[f.course] || [];
@@ -552,7 +676,7 @@ views.videos = (v) => {
           : `<div class="vid-ic ${it.status === "done" ? "ok" : it.status === "link" ? "link" : ""}">${ic(icon)}</div>`}
         <div class="body"><div class="title" dir="auto">${esc(it.name || "بدون عنوان")}</div>
           <div class="meta"><span class="pill ${cls}">${ic(icn)}${live ? pct + "%" : txt}${!live && it.partSize > 0 && it.size > 0 && it.status !== "done" ? " · " + Math.min(99, Math.floor((it.partSize / it.size) * 100)) + "%" : ""}</span>${it.watched ? `<span class="pill green">${ic("check")}شاهدته</span>` : ""}${it.source && it.status !== "link" ? esc(srcName[it.source] || "") + SEP : ""}${it.section && !it.folderId ? esc(it.section) + SEP : ""}${it.folder ? `<span dir="auto">${esc(it.folder)}</span>` + SEP : ""}${it.size ? `<span dir="ltr">${esc(size(it.size))}</span>` : ""}${it.updated ? SEP + "نسخة محدثة" : ""}</div>
-          ${live ? `<div class="progress"><i style="width:${pct}%"></i></div><div class="meta" style="margin-top:4px">${p.done ? `<span dir="ltr">${esc(size(p.done))}</span>${p.total ? ` من <span dir="ltr">${esc(size(p.total))}</span>` : ""}` : "جارٍ البدء…"}${p.speed ? SEP + `<span dir="ltr">${esc(speedTxt(p.speed))}</span>` : ""}${etaTxt(p) ? SEP + etaTxt(p) : ""}</div>` : ""}
+          ${live ? `<div class="progress"><i style="width:${pct}%"></i></div><div class="meta" style="margin-top:4px">${p.stage === "tools" ? `تجهيز ${esc(p.name)} — مرة واحدة فقط` + SEP : ""}${p.done ? `<span dir="ltr">${esc(size(p.done))}</span>${p.total ? ` من <span dir="ltr">${esc(size(p.total))}</span>` : ""}` : "جارٍ البدء…"}${p.speed ? SEP + `<span dir="ltr">${esc(speedTxt(p.speed))}</span>` : ""}${etaTxt(p) ? SEP + etaTxt(p) : ""}</div>` : ""}
           ${it.error && (it.status === "error" || it.status === "link") ? `<div class="snip">${esc(it.error)}</div>` : ""}</div>
         <div class="actions">
           ${it.status === "done" ? `<button class="btn sm ghost" data-reveal="${esc(it.localPath)}" title="إظهار في المجلد">${ic("folder")}</button>` : ""}
@@ -587,7 +711,7 @@ views.videos = (v) => {
       }
       return html;
     };
-    const mode = VID.mode;
+    const mode = VID.mode, tools = VID.tools || {};
     v.innerHTML = head("الفيديوهات", "فيديوهات المحاضرات من المودل، ومن روابط يوتيوب وGoogle Drive وZoom التي يضعها الدكتور",
       `<button class="btn" id="v-add">${ic("plus")}إضافة رابط</button>` + (p.running || items.some((i) => i.status === "queued")
         ? `<button class="btn" id="v-stop">${ic("stop")}إيقاف التنزيل</button>`
@@ -595,13 +719,18 @@ views.videos = (v) => {
     <div class="stats vid-stats">
       <div class="stat"><div class="ic">${ic("video", "lg")}</div><div><b>${visible.length}</b><span>فيديو وملف في موادك</span></div></div>
       <div class="stat"><div class="ic green">${ic("check", "lg")}</div><div><b>${done.length}</b><span>على جهازك${total ? ` · <span dir="ltr">${esc(size(total))}</span>` : ""}</span></div></div>
-      <div class="stat"><div class="ic violet">${ic("play", "lg")}</div><div><b>${links.filter((i) => !i.watched).length}</b><span>للمشاهدة أونلاين لم تشاهدها</span></div></div>
+      <div class="stat"><div class="ic violet">${ic("play", "lg")}</div><div><b>${links.filter((i) => !i.watched).length}</b><span>من يوتيوب وغيره لم تشاهدها</span></div></div>
       <div class="stat"><div class="ic blue">${ic("download", "lg")}</div><div><b>${waiting}</b><span>لم يُنزّل بعد</span></div></div>
     </div>
     <div class="card vid-mode">
       <div><b>طريقة الجلب</b><p class="hint" style="margin:2px 0 0">${mode === "auto" ? "كل فيديو جديد (من المودل أو Google Drive) ينزل تلقائياً بعد المحاضرات والملفات" : mode === "manual" ? "يظهر الفيديو الجديد هنا، وتنزّله أنت عند الحاجة" : "لا يبحث البرنامج عن الفيديوهات"}</p></div>
       <div class="seg" id="v-mode">${Object.entries(vidModes).map(([k, t]) => `<button data-m="${k}" class="${mode === k ? "on" : ""}">${t}</button>`).join("")}</div>
     </div>
+    ${tools.supported ? `<div class="card vid-mode">
+      <div><b>جودة فيديوهات يوتيوب وVimeo وZoom</b><p class="hint" style="margin:2px 0 0">${tools.busy ? `جارٍ تجهيز ${esc(tools.busy)}…` : "720 مناسبة لقراءة الشرائح. عند أول تنزيل يجهّز البرنامج أدواته تلقائياً (مرة واحدة)"}</p>
+        ${tools.error ? `<p class="err" style="margin:4px 0 0">${esc(tools.error)}</p>` : ""}</div>
+      <div class="seg" id="v-q">${[["360", "360 خفيفة"], ["720", "720 واضحة"], ["1080", "1080 عالية"]].map(([k, t]) => `<button data-q="${k}" class="${tools.quality === k ? "on" : ""}">${t}</button>`).join("")}</div>
+    </div>` : `<p class="hint" style="margin:10px 2px 0">${ic("monitor")} تنزيل فيديوهات يوتيوب متاح في نسخة الكمبيوتر؛ على الجوال تُفتح للمشاهدة.</p>`}
     <div class="row wrap" style="margin:18px 0 14px"><div class="seg" id="v-filter">${[["all", "الكل"], ["todo", "غير منزّلة"], ["done", "على جهازي"], ["links", "للمشاهدة أونلاين"], ["hidden", "متجاهلة"]].map(([k, t]) => `<button data-f="${k}" class="${vidFilter === k ? "on" : ""}">${t}</button>`).join("")}</div>
       ${VID.resolving ? `<span class="muted small">${ic("refresh")}جارٍ قراءة الروابط…</span>` : folders.length ? `<button class="btn sm ghost" id="v-recheck">${ic("refresh")}فحص مجلدات Drive الآن</button>` : ""}</div>
     ${Object.entries(groups).map(([course, list]) => {
@@ -616,6 +745,9 @@ views.videos = (v) => {
       || `<div class="card">${empty("video", mode === "off" ? "جلب الفيديوهات متوقف. اختر «تلقائي» أو «يدوي»" : items.length ? "لا شيء هنا" : "لم يُعثر على فيديوهات بعد")}
         ${mode !== "off" && !items.length ? `<p class="hint" style="text-align:center;max-width:520px;margin:0 auto 6px">يبحث البرنامج في كل مادة عن ملفات الفيديو وروابط يوتيوب وGoogle Drive وZoom. إذا كان الدكتور يرسل الروابط في مجموعة واتساب أو تيليجرام، أضفها بزر «إضافة رابط».</p>` : ""}</div>`}`;
     $("#v-add").addEventListener("click", addVideoLink);
+    $$("#v-q button").forEach((b) => b.addEventListener("click", async () => {
+      await api("/api/settings", { videoQuality: b.dataset.q }); toast("حُفظت الجودة للتنزيلات القادمة", "check"); tick();
+    }));
     $("#v-all")?.addEventListener("click", async () => { await api("/api/videos/get", {}); toast("بدأ التنزيل", "download"); tick(); });
     $("#v-stop")?.addEventListener("click", async () => { await api("/api/videos/stop", {}); toast("أُوقف التنزيل. سيُستكمل من حيث توقف عند البدء من جديد", "stop", 5000); tick(); });
     $("#v-recheck")?.addEventListener("click", async () => { await api("/api/videos/refresh", {}); toast("جارٍ فحص المجلدات", "refresh"); setTimeout(tick, 400); });
@@ -657,10 +789,12 @@ views.videos = (v) => {
   };
   // a full redraw only when the list changes; while downloading, just the active row
   let sig = "", drawRow = null;
-  const sigOf = () => JSON.stringify([VID.mode, VID.items, !!VID.progress?.running]);
+  const sigOf = () => JSON.stringify([VID.mode, VID.items, !!VID.progress?.running, VID.tools?.busy]);
   const tick = async () => {
     if (current !== "videos") { clearInterval(vidTimer); return; }
     try { await loadVideos(); } catch (e) { return; }
+    // never replace the page under the finger or mouse: a click lost between press and release did nothing
+    if (PTR.down || Date.now() - PTR.at < 700) return;
     const s = sigOf();
     if (s !== sig) { sig = s; draw(); return; }
     const p = VID.progress || {};
@@ -1409,6 +1543,9 @@ views.settings = (v) => {
   const hidden = new Set(S.hidden || []);
   const u = S.update;
   const theme = localStorage.getItem("uh-theme") || S.theme || "auto";
+  const look = lookPref();
+  const darkNow = H.dataset.theme === "dark" || (H.dataset.theme !== "light" && mq.matches);
+  for (const f of FONTS) loadFont(f, "أبجد هوز حطي 123"); // tiny previews: only these letters
   const perf = perfPref();
   const lite = H.classList.contains("perf-lite");
   const initials = (S.fullName || "؟").split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]).join(" ");
@@ -1445,21 +1582,41 @@ views.settings = (v) => {
         ${u.available ? `<button class="btn gold" id="s-upd">${ic("download")}تحديث إلى ${esc(u.available.version)}</button>` : ""}</div>
     </section>
 
-    <section class="tile span-4">
-      ${cardHead("sun", "المظهر")}
-      ${seg("s-theme", theme, [["light", "فاتح", "sun"], ["auto", "تلقائي", "monitor"], ["dark", "داكن", "moon"]])}
-      <p class="hint">الوضع التلقائي يتبع إعدادات الجهاز.</p>
+    <section class="tile span-12 t-look">
+      ${cardHead("sun", "الثيم والخط", `<button class="btn sm ghost" id="s-look-reset">${ic("refresh")}الشكل الافتراضي</button>`)}
+      <div class="look-top">
+        <div><div class="look-label">الوضع</div>${seg("s-theme", theme, [["light", "فاتح", "sun"], ["auto", "تلقائي", "monitor"], ["dark", "داكن", "moon"]])}</div>
+        <div><div class="look-label">حجم الخط</div>${seg("s-scale", String(look.scale), [["90", "صغير"], ["100", "عادي"], ["110", "كبير"], ["120", "أكبر"], ["135", "كبير جداً"]])}</div>
+        <div><div class="look-label">تباعد الأسطر</div>${seg("s-lh", look.lh, [["compact", "متقارب"], ["", "عادي"], ["relaxed", "مريح"]])}</div>
+      </div>
+      <div class="look-label">الألوان</div>
+      <div class="swatches" id="s-pal">${PALETTES.map((p) => {
+        const dk = p.dark || darkNow;
+        const c = p.k ? paletteVars(p, dk) : dk ? { "--bg": "#0a0d19", "--surface": "#121629", "--gold": "#d7b266", "--side": "#0d1129", "--line": "#222842", "--ink": "#eceaf3" }
+          : { "--bg": "#f5f3ee", "--surface": "#ffffff", "--gold": "#b88a36", "--side": "#121a3c", "--line": "#e9e5dc", "--ink": "#151a2e" };
+        const g = (k) => c[k];
+        return `<button class="swatch ${look.palette === p.k ? "on" : ""}" data-pal="${p.k}" title="${esc(p.d || p.t)}">
+          <span class="sw-prev" style="background:${g("--bg")}"><i style="background:${g("--side")}"></i>
+            <span class="sw-card" style="background:${g("--surface")};border-color:${g("--line")}"><b style="background:${g("--gold")}"></b><u style="background:${g("--ink")}"></u><u style="background:${g("--line")}"></u></span></span>
+          <span class="sw-name">${esc(p.t)}${p.dark ? `<small>داكن</small>` : ""}</span>${look.palette === p.k ? `<span class="sw-check">${ic("check")}</span>` : ""}</button>`;
+      }).join("")}</div>
+      <div class="look-label">الخط</div>
+      <div class="fonts" id="s-font">${FONTS.map((f) => `<button class="font-opt ${look.font === f.k ? "on" : ""}" data-font="${f.k}">
+          <span class="fo-sample" style="font-family:${esc(fontFamily(f))}">أبجد هوز حطي 123</span>
+          <span class="fo-name">${esc(f.t)}${f.g ? `<small>${ic("download")}من الإنترنت</small>` : ""}</span></button>`).join("")}</div>
+      <p class="hint">الخطوط المعلَّمة «من الإنترنت» تُنزَّل مرة واحدة عند اختيارها، وإن لم يتوفر الإنترنت يُستخدم خط النظام.</p>
     </section>
 
-    <section class="tile span-4">
+    <section class="tile span-6">
       ${cardHead("gauge", "الأداء والحركة", lite ? `<span class="pill gold">الوضع الخفيف يعمل</span>` : "")}
       ${seg("s-perf", perf, [["auto", "تلقائي"], ["full", "كامل"], ["lite", "خفيف"]])}
       <p class="hint">${perf === "auto" ? "يكتشف البرنامج الأجهزة الضعيفة ويخفف المؤثرات وحده." : perf === "lite" ? "مؤثرات أقل وحركة أسرع، مناسب للأجهزة والهواتف الضعيفة." : "كل المؤثرات والحركات، للأجهزة القوية."}</p>
     </section>
 
-    <section class="tile span-4">
+    <section class="tile span-6">
       ${cardHead("video", "فيديوهات المحاضرات")}
       ${seg("s-videos", S.videos, [["auto", "تلقائي"], ["manual", "يدوي"], ["off", "إيقاف"]])}
+      ${S.ytSupported ? `<div class="look-label" style="margin-top:12px">جودة يوتيوب وVimeo وZoom</div>${seg("s-vq", S.videoQuality || "720", [["360", "360 خفيفة"], ["720", "720 واضحة"], ["1080", "1080 عالية"]])}` : ""}
       <p class="hint">${S.videos === "auto" ? "تنزل الفيديوهات الجديدة وحدها بعد الملفات." : S.videos === "manual" ? "تظهر في صفحة الفيديوهات وتنزّلها متى شئت." : "لا يبحث البرنامج عن الفيديوهات."}
         <a data-go="videos">صفحة الفيديوهات</a></p>
     </section>
@@ -1533,7 +1690,13 @@ views.settings = (v) => {
     extra.push(p); $("#s-add").value = ""; drawExtra();
     save({ extraDirs: extra }, "أُضيف المجلد، وبدأ فحصه").catch(() => {});
   };
-  segPick("s-theme", (t) => applyTheme(t, true));
+  segPick("s-theme", (t) => { applyTheme(t, true); setTimeout(() => views.settings(v), 30); });
+  segPick("s-vq", (q) => save({ videoQuality: q }));
+  segPick("s-scale", (k) => applyLook({ scale: +k }, true));
+  segPick("s-lh", (k) => applyLook({ lh: k }, true));
+  $$("#s-pal [data-pal]").forEach((b) => b.addEventListener("click", () => { applyLook({ palette: b.dataset.pal }, true); views.settings(v); }));
+  $$("#s-font [data-font]").forEach((b) => b.addEventListener("click", () => { applyLook({ font: b.dataset.font }, true); views.settings(v); }));
+  $("#s-look-reset").addEventListener("click", () => { applyLook({ ...LOOK_DEFAULT }, true); views.settings(v); toast("عاد الشكل الافتراضي", "check"); });
   segPick("s-perf", (p) => { applyPerf(p); save({ perf: p }); setTimeout(() => views.settings(v), 50); });
   segPick("s-videos", async (m) => { await save({ videos: m }); if (m !== "off") api("/api/sync", {}).catch(() => {}); views.settings(v); });
   $("#s-min").addEventListener("change", (e) => save({ syncMinutes: +e.target.value }));
@@ -1983,8 +2146,11 @@ window.addEventListener("popstate", () => { if (!fromHash()) go("home", {}, true
 
 (async function start() {
   applyTheme(localStorage.getItem("uh-theme") || "auto", false);
+  applyLook({}, false);
   await refresh();
   if (!S) return;
+  // the settings file is the source of truth (the browser's storage can be lost when the port changes)
+  try { if (!localStorage.getItem("uh-look") && (S.palette || S.font || S.fontScale || S.lineHeight)) applyLook({ palette: S.palette || "", font: S.font || "", scale: S.fontScale || 100, lh: S.lineHeight || "" }, false); } catch (e) {}
   loadImages().then(() => { if (current === "home") render(); });
   // check for a new version whenever the window opens (at most every 15 minutes)
   if (S.repo && !S.update.installing && Date.now() / 1000 - (S.update.lastCheck || 0) > 900) {

@@ -145,6 +145,12 @@ func newServer(port int) http.Handler {
 			"videosActive":  va,
 			"perf":          c.Perf,
 			"theme":         c.Theme,
+			"palette":       c.Palette,
+			"font":          c.Font,
+			"fontScale":     c.FontScale,
+			"lineHeight":    c.LineHeight,
+			"videoQuality":  videoQuality(c),
+			"ytSupported":   ytdlpSupported(),
 			"autoUpdate":    c.AutoUpdate,
 			"repo":          currentRepo(),
 			"repoBuiltIn":   UpdateRepo != "",
@@ -217,6 +223,11 @@ func newServer(port int) http.Handler {
 			HideInstall *bool    `json:"hideInstall"`
 			Videos      *string  `json:"videos"`
 			Perf        *string  `json:"perf"`
+			Quality     *string  `json:"videoQuality"`
+			Palette     *string  `json:"palette"`
+			Font        *string  `json:"font"`
+			FontScale   *int     `json:"fontScale"`
+			LineHeight  *string  `json:"lineHeight"`
 		}
 		if readBody(r, &req) != nil {
 			writeErr(w, 400, "طلب غير صالح")
@@ -297,6 +308,21 @@ func newServer(port int) http.Handler {
 			if req.Perf != nil && (*req.Perf == "auto" || *req.Perf == "full" || *req.Perf == "lite") {
 				c.Perf = *req.Perf
 			}
+			if req.Quality != nil && (*req.Quality == "360" || *req.Quality == "720" || *req.Quality == "1080") {
+				c.VideoQuality = *req.Quality
+			}
+			if req.Palette != nil && len(*req.Palette) <= 24 && safeKey(*req.Palette) {
+				c.Palette = *req.Palette
+			}
+			if req.Font != nil && len(*req.Font) <= 24 && safeKey(*req.Font) {
+				c.Font = *req.Font
+			}
+			if req.FontScale != nil && *req.FontScale >= 80 && *req.FontScale <= 140 {
+				c.FontScale = *req.FontScale
+			}
+			if req.LineHeight != nil && (*req.LineHeight == "" || *req.LineHeight == "relaxed" || *req.LineHeight == "compact") {
+				c.LineHeight = *req.LineHeight
+			}
 		})
 		if req.RootDir != nil || req.ExtraDirs != nil {
 			go indexer.Rescan()
@@ -364,7 +390,7 @@ func newServer(port int) http.Handler {
 	registerCalendarRoutes(mux)
 	registerVideoLinkRoutes(mux)
 	mux.HandleFunc("/api/videos", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, map[string]any{"mode": videoMode(getConfig()), "items": videoList(), "folders": driveFolderList(), "progress": getVideoProgress(), "resolving": linksBusy.Load()})
+		writeJSON(w, map[string]any{"mode": videoMode(getConfig()), "items": videoList(), "folders": driveFolderList(), "progress": getVideoProgress(), "resolving": linksBusy.Load(), "tools": ytToolsInfo()})
 	})
 	mux.HandleFunc("/api/videos/get", func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
@@ -809,4 +835,14 @@ func newServer(port int) http.Handler {
 
 func listen(port int) (net.Listener, error) {
 	return net.Listen("tcp", "127.0.0.1:"+strconv.Itoa(port))
+}
+
+// safeKey: theme and font names are short ASCII keys chosen from the page's lists.
+func safeKey(s string) bool {
+	for _, r := range s {
+		if !(r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '-') {
+			return false
+		}
+	}
+	return true
 }

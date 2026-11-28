@@ -27,11 +27,16 @@ type Config struct {
 	Theme         string      `json:"theme"` // auto | light | dark
 	Links         []Link      `json:"links"` // the user's own university links (portal, pages, sites)
 	PinnedImages  []string    `json:"pinnedImages"`
-	HideInstall   bool        `json:"hideInstall"` // the user chose «لاحقاً» on the install banner
-	Videos        string      `json:"videos"`      // lecture videos: auto | manual | off ("" = default for the device)
-	Perf          string      `json:"perf"`        // animations: auto | full | lite ("" = auto)
-	VideoLinks    []VideoLink `json:"videoLinks"`  // video / Drive folder links added by hand
-	MyEvents      []MyEvent   `json:"myEvents"`    // the user's own appointments shown in the calendar
+	HideInstall   bool        `json:"hideInstall"`  // the user chose «لاحقاً» on the install banner
+	Videos        string      `json:"videos"`       // lecture videos: auto | manual | off ("" = default for the device)
+	Perf          string      `json:"perf"`         // animations: auto | full | lite ("" = auto)
+	VideoLinks    []VideoLink `json:"videoLinks"`   // video / Drive folder links added by hand
+	MyEvents      []MyEvent   `json:"myEvents"`     // the user's own appointments shown in the calendar
+	VideoQuality  string      `json:"videoQuality"` // YouTube/Vimeo/Zoom downloads: 360 | 720 | 1080 ("" = 720)
+	Palette       string      `json:"palette"`      // colour theme ("" = classic navy/gold)
+	Font          string      `json:"font"`         // font family key ("" = system)
+	FontScale     int         `json:"fontScale"`    // text size in percent (0 = 100)
+	LineHeight    string      `json:"lineHeight"`   // "" | relaxed
 }
 
 // Link is a personal shortcut shown in the sidebar and on the home page.

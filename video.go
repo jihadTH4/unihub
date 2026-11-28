@@ -186,7 +186,8 @@ type VideoProgress struct {
 	Name    string `json:"name"`
 	Done    int64  `json:"done"`
 	Total   int64  `json:"total"`
-	Speed   int64  `json:"speed"` // bytes per second
+	Speed   int64  `json:"speed"`           // bytes per second
+	Stage   string `json:"stage,omitempty"` // "tools": preparing the YouTube download tools
 }
 
 var (
@@ -299,7 +300,9 @@ func pauseVideo(key string, cancelIt bool) {
 
 // removePart deletes the program's own unfinished download file (never a finished video).
 func removePart(r *VideoRec) {
-	if r.Part != "" && strings.HasSuffix(r.Part, ".part") {
+	if strings.HasSuffix(r.Part, ".yt") {
+		ytCleanup(strings.TrimSuffix(r.Part, ".yt")) // only yt-dlp's unfinished pieces of this video
+	} else if r.Part != "" && strings.HasSuffix(r.Part, ".part") {
 		os.Remove(r.Part)
 	}
 	r.Part = ""
@@ -437,6 +440,10 @@ func downloadVideo(r *VideoRec) error {
 			return errors.New("الرابط ليس على موقع المودل")
 		}
 	case SrcDrive, SrcWeb:
+	case SrcYouTube, SrcVimeo, SrcZoom:
+		if !ytdlpSupported() {
+			return errors.New("تنزيل هذا الفيديو متاح في نسخة الكمبيوتر، شاهده من المتصفح")
+		}
 	default:
 		return errors.New("هذا الفيديو يُشاهد من المتصفح فقط")
 	}
@@ -487,6 +494,9 @@ func downloadVideo(r *VideoRec) error {
 				dir = filepath.Join(dir, sanitizeName(p))
 			}
 		}
+	}
+	if ytSource(r.Source) {
+		return downloadYT(r, dir, t)
 	}
 	dest := filepath.Join(dir, datePrefix(t)+r.Name)
 	if r.Updated {
@@ -684,10 +694,9 @@ func videoList() []VideoRec {
 	for _, r := range st.Videos {
 		x := *r
 		x.URL = "" // the page does not need it
-		if x.Part != "" && x.Status != "done" {
-			if fi, err := os.Stat(x.Part); err == nil {
-				x.PartSize = fi.Size()
-			}
+		// only for items that are not moving: a size that changes every second would redraw the page
+		if x.Part != "" && (x.Status == "paused" || x.Status == "new" || x.Status == "error") {
+			x.PartSize = partSize(&x)
 		}
 		x.Part = ""
 		if x.Status == "done" {

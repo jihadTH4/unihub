@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"unicode/utf16"
@@ -19,6 +20,15 @@ const createNoWindow = 0x08000000
 func hidden(cmd *exec.Cmd) *exec.Cmd {
 	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: createNoWindow}
 	return cmd
+}
+
+// killTree stops a helper program and everything it started (yt-dlp runs ffmpeg and deno).
+func killTree(cmd *exec.Cmd) error {
+	if cmd.Process == nil {
+		return nil
+	}
+	hidden(exec.Command("taskkill", "/T", "/F", "/PID", strconv.Itoa(cmd.Process.Pid))).Run()
+	return cmd.Process.Kill()
 }
 
 func openPath(p string) error {

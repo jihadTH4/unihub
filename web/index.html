@@ -12,6 +12,13 @@
   (function () {
     var h = document.documentElement;
     try { var t = localStorage.getItem("uh-theme"); if (t === "light" || t === "dark") h.dataset.theme = t; } catch (e) {}
+    // colour theme, font and text size from the last visit (no flash of the default look)
+    try {
+      var L = JSON.parse(localStorage.getItem("uh-look") || "{}"), css = localStorage.getItem("uh-look-css"), fl = localStorage.getItem("uh-look-font");
+      if (L.palette) h.dataset.palette = L.palette;
+      if (css) { var st = document.createElement("style"); st.id = "look-css"; st.textContent = css; document.head.appendChild(st); }
+      if (fl) { var ln = document.createElement("link"); ln.rel = "stylesheet"; ln.href = fl; ln.id = "gf-" + (L.font || ""); document.head.appendChild(ln); }
+    } catch (e) {}
     var w = window.innerWidth, m = w <= 760 ? "phone" : w <= 1100 ? "tablet" : "desktop";
     h.classList.add("mode-" + m);
     if (m === "tablet") h.classList.add("is-rail");

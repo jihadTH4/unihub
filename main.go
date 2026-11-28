@@ -104,6 +104,7 @@ func main() {
 	go scheduler()
 	go feedbackLoop()
 	go updateLoop()
+	enableYTDownloads()
 	go videoWorker()
 	go reminderLoop()
 	go func() {
