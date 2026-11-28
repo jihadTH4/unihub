@@ -848,3 +848,9 @@ button, a, [role="button"] { touch-action: manipulation; }
 }
 .t-look .seg button { white-space: nowrap; padding-inline: 8px; justify-content: center; }
 @media (max-width: 760px) { .fo-sample { font-size: 15px; } }
+a.btn, a.btn:hover, a.vid-thumb:hover { text-decoration: none; }
+a.vid-thumb { display: flex; align-items: center; justify-content: center; }
+.vid-search { flex: 1 1 220px; min-width: 0; max-width: 340px; display: flex; align-items: center; gap: 8px; border: 1px solid var(--line); background: var(--surface); border-radius: 12px; padding: 0 12px; color: var(--muted); }
+.vid-search:focus-within { border-color: var(--gold-2); box-shadow: 0 0 0 3px var(--gold-soft); }
+.vid-search input { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; color: var(--ink); font: inherit; font-size: 13.5px; padding: 9px 0; }
+@media (max-width: 760px) { .vid-search { max-width: none; flex-basis: 100%; order: -1; } }

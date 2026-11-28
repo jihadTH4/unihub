@@ -131,16 +131,38 @@ func expectedHash(ctx context.Context, t ytTool) (string, error) {
 		return "", fmt.Errorf("HTTP %d", resp.StatusCode)
 	}
 	b, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	lines := strings.Split(string(b), "\n")
-	for _, l := range lines { // "<hash>  <file>" lists
-		f := strings.Fields(l)
-		if len(f) >= 2 && strings.TrimPrefix(f[len(f)-1], "*") == t.Asset && hexRe.MatchString(f[0]) {
-			return strings.ToLower(f[0]), nil
+	return hashFor(string(b), t.Asset)
+}
+
+// hashFor reads a checksum file in any of the usual layouts: "<hash>  <file>" lists (sha256sum,
+// with or without "*" or a folder), or a file holding the hash of this one asset only
+// (also PowerShell's "Hash : …" output).
+func hashFor(text, asset string) (string, error) {
+	base := func(s string) string {
+		s = strings.Trim(s, "*\"'")
+		if i := strings.LastIndexAny(s, "/\\"); i >= 0 {
+			s = s[i+1:]
+		}
+		return s
+	}
+	for _, l := range strings.Split(text, "\n") {
+		h := hexRe.FindString(l)
+		if h == "" {
+			continue
+		}
+		for _, f := range strings.Fields(l) {
+			if base(f) == asset {
+				return strings.ToLower(h), nil
+			}
 		}
 	}
-	if len(lines) <= 3 { // a file with the hash of this one asset only
-		if m := hexRe.FindString(string(b)); m != "" {
-			return strings.ToLower(m), nil
+	all := map[string]bool{}
+	for _, h := range hexRe.FindAllString(text, -1) {
+		all[strings.ToLower(h)] = true
+	}
+	if len(all) == 1 {
+		for h := range all {
+			return h, nil
 		}
 	}
 	return "", errors.New("لم يُعثر على بصمة الملف")
@@ -245,17 +267,28 @@ func installTool(ctx context.Context, t ytTool, want string, progress func(done,
 	cur, old := filepath.Join(dir, t.Name), filepath.Join(dir, t.Name+".old")
 	os.RemoveAll(old)
 	if _, err := os.Stat(cur); err == nil {
-		if err := os.Rename(cur, old); err != nil {
+		if err := retryRename(cur, old); err != nil {
 			os.RemoveAll(newDir)
 			return err // in use right now: try again next time
 		}
 	}
-	if err := os.Rename(newDir, cur); err != nil {
+	if err := retryRename(newDir, cur); err != nil {
 		os.Rename(old, cur)
 		return err
 	}
 	os.RemoveAll(old)
 	return nil
+}
+
+// retryRename: antivirus programs briefly lock files that were just written.
+func retryRename(a, b string) (err error) {
+	for i := 0; i < 10; i++ {
+		if err = os.Rename(a, b); err == nil {
+			return nil
+		}
+		time.Sleep(time.Duration(300*(i+1)) * time.Millisecond)
+	}
+	return err
 }
 
 // unzipTo extracts a zip, refusing paths that would leave the target folder.
@@ -319,6 +352,7 @@ func ytTools(ctx context.Context, src, quality string) (ytdlp, deno, ffmpeg stri
 	}
 	setTools(toolYTDLP.Title, "-")
 	if ytdlp, err = ensureTool(ctx, toolYTDLP, setBusy(toolYTDLP)); err != nil {
+		log.Println("tools:", err)
 		setTools("-", err.Error())
 		return
 	}
@@ -604,6 +638,8 @@ func downloadYT(r *VideoRec, dir string, t int64) error {
 		return errors.New("توقف التنزيل عن التقدم، سيُستكمل لاحقاً")
 	}
 	if err != nil {
+		n := len(tail)
+		log.Println("yt-dlp failed:", r.Key, err, "|", redact(strings.Join(tail[max(0, n-6):], " | ")))
 		return errors.New(ytMessage(tail))
 	}
 	if final == "" || !strings.HasPrefix(filepath.Clean(final), filepath.Clean(dir)) {
@@ -666,5 +702,46 @@ func setTools(busy, err string) {
 	}
 	if err != "-" {
 		toolsErr = err
+	}
+}
+
+// videoDiag summarizes the videos for a technical note: counts per source and status, and the tools.
+func videoDiag() string {
+	m := map[string]int{}
+	stMu.RLock()
+	for _, r := range st.Videos {
+		src := r.Source
+		if src == "" {
+			src = "moodle"
+		}
+		m[src+"/"+r.Status]++
+	}
+	stMu.RUnlock()
+	var parts []string
+	for k, n := range m {
+		parts = append(parts, fmt.Sprintf("%s=%d", k, n))
+	}
+	sortStrings(parts)
+	ready := []string{}
+	for _, t := range []ytTool{toolYTDLP, toolDeno, toolFFmpeg} {
+		if toolReady(t) != "" {
+			ready = append(ready, t.Name)
+		}
+	}
+	tMu.Lock()
+	te := toolsErr
+	tMu.Unlock()
+	out := strings.Join(parts, " ") + " · الأدوات الجاهزة: " + strings.Join(ready, ",")
+	if te != "" {
+		out += " · خطأ الأدوات: " + te
+	}
+	return out
+}
+
+func sortStrings(a []string) {
+	for i := 1; i < len(a); i++ {
+		for j := i; j > 0 && a[j] < a[j-1]; j-- {
+			a[j], a[j-1] = a[j-1], a[j]
+		}
 	}
 }

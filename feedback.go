@@ -267,6 +267,9 @@ func composeBody(it FBItem) string {
 		if u := getUpdateState(); u.Error != "" {
 			sb.WriteString("- آخر خطأ تحديث: " + u.Error + "\n")
 		}
+		if v := videoDiag(); v != "" {
+			sb.WriteString("- الفيديوهات: " + v + "\n")
+		}
 		if t := logTail(30); t != "" {
 			sb.WriteString("\nآخر سطور السجل:\n```text\n" + t + "\n```\n")
 		}

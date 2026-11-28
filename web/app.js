@@ -98,7 +98,14 @@ function md(src) {
 }
 
 const openFile = (p, reveal = false) => api("/api/open", { path: p, reveal }).catch((e) => toast(e.message, "alert"));
-const openUrl = (u) => api("/api/openurl", { url: u }).catch((e) => toast(e.message, "alert"));
+// links open in a new tab of this same browser (needs no help from Windows); inside the Android
+// app, and if the browser blocks the new tab, the engine asks the system to open the link
+const openUrl = (u) => {
+  if (!document.documentElement.classList.contains("on-app") && /^https?:\/\//i.test(u)) {
+    try { window.open(u, "_blank", "noopener"); return Promise.resolve(); } catch (e) {}
+  }
+  return api("/api/openurl", { url: u }).catch((e) => toast(e.message, "alert"));
+};
 const sep = () => (S && S.isWindows ? "\\" : "/");
 
 document.addEventListener("click", (e) => {
@@ -604,7 +611,9 @@ views.course = (v) => {
 };
 
 /* ================= lecture videos ================= */
-let VID = null, vidTimer = null, vidFilter = "all";
+let VID = null, vidTimer = null, vidFilter = "all", vidQuery = "";
+// Arabic-friendly matching for the videos search: no diacritics, one form of alef/yaa/taa marbuta
+const normAr = (t) => String(t || "").toLowerCase().replace(/[\u064B-\u065F\u0670\u0640]/g, "").replace(/[أإآٱ]/g, "ا").replace(/ى/g, "ي").replace(/ة/g, "ه").replace(/ؤ/g, "و").replace(/ئ/g, "ي");
 const vidModes = { auto: "تلقائي", manual: "يدوي", off: "إيقاف" };
 const vidStatus = {
   new: ["gray", "download", "لم يُنزّل"], queued: ["blue", "clock", "في الانتظار"], downloading: ["gold", "download", "جارٍ التنزيل"],
@@ -657,11 +666,16 @@ views.videos = (v) => {
     const online = (i) => i.status === "link" || (["youtube", "vimeo", "zoom"].includes(i.source) && !["done", "hidden"].includes(i.status));
     const links = visible.filter(online);
     const total = done.reduce((s, i) => s + (i.size || 0), 0);
-    const shown = items.filter((i) => vidFilter === "all" ? i.status !== "hidden" : vidFilter === "todo" ? !["done", "hidden", "link"].includes(i.status)
+    // typing in the search box redraws the page: keep the cursor where it was
+    const ae = document.activeElement, keepFocus = ae?.id === "v-search" ? [ae.selectionStart, ae.selectionEnd] : null;
+    const words = normAr(vidQuery).split(/\s+/).filter(Boolean);
+    const hit = (i) => !words.length || ((h) => words.every((w) => h.includes(w)))(normAr([i.name, i.course, i.section, i.folder, srcName[i.source] || ""].join(" ")));
+    const hiddenList = items.filter((i) => i.status === "hidden");
+    const shown = items.filter(hit).filter((i) => vidFilter === "all" ? i.status !== "hidden" : vidFilter === "todo" ? !["done", "hidden", "link"].includes(i.status)
       : vidFilter === "done" ? i.status === "done" : vidFilter === "links" ? online(i) : i.status === "hidden");
     const groups = {};
     for (const it of shown) (groups[it.course] = groups[it.course] || []).push(it);
-    if (vidFilter === "all") for (const f of folders) groups[f.course] = groups[f.course] || [];
+    if (vidFilter === "all" && !words.length) for (const f of folders) groups[f.course] = groups[f.course] || [];
     const row = (it) => {
       const p = VID.progress || {}; // read fresh: the active row is redrawn every second
       const [cls, icn, txt] = it.status === "link" ? ["violet", srcIc(it.source), srcName[it.source] || "رابط"] : vidStatus[it.status] || vidStatus.new;
@@ -672,7 +686,7 @@ views.videos = (v) => {
       const icon = it.status === "done" ? (it.doc ? "file" : "play") : it.doc ? "file" : /\.(mp3|m4a|aac|wav|ogg|oga|opus)$/i.test(ext) ? "bell" : it.status === "link" ? srcIc(it.source) : "video";
       const watch = it.status === "link" || (it.link && it.status !== "done" && it.source);
       return `<div class="item vid-row ${it.status === "done" ? "clickable" : ""} ${it.watched ? "watched" : ""}" data-key="${esc(it.key)}" ${it.status === "done" ? `data-open="${esc(it.localPath)}"` : ""}>
-        ${yt ? `<div class="vid-thumb" data-vwatch="${esc(it.key)}" title="مشاهدة على يوتيوب"><img loading="lazy" alt="" src="https://i.ytimg.com/vi/${esc(yt)}/mqdefault.jpg" onerror="this.remove()">${ic("play")}</div>`
+        ${yt ? `<a class="vid-thumb" href="${esc(it.link)}" target="_blank" rel="noopener" data-vwatch="${esc(it.key)}" title="مشاهدة على يوتيوب"><img loading="lazy" alt="" src="https://i.ytimg.com/vi/${esc(yt)}/mqdefault.jpg" onerror="this.remove()">${ic("play")}</a>`
           : `<div class="vid-ic ${it.status === "done" ? "ok" : it.status === "link" ? "link" : ""}">${ic(icon)}</div>`}
         <div class="body"><div class="title" dir="auto">${esc(it.name || "بدون عنوان")}</div>
           <div class="meta"><span class="pill ${cls}">${ic(icn)}${live ? pct + "%" : txt}${!live && it.partSize > 0 && it.size > 0 && it.status !== "done" ? " · " + Math.min(99, Math.floor((it.partSize / it.size) * 100)) + "%" : ""}</span>${it.watched ? `<span class="pill green">${ic("check")}شاهدته</span>` : ""}${it.source && it.status !== "link" ? esc(srcName[it.source] || "") + SEP : ""}${it.section && !it.folderId ? esc(it.section) + SEP : ""}${it.folder ? `<span dir="auto">${esc(it.folder)}</span>` + SEP : ""}${it.size ? `<span dir="ltr">${esc(size(it.size))}</span>` : ""}${it.updated ? SEP + "نسخة محدثة" : ""}</div>
@@ -680,7 +694,7 @@ views.videos = (v) => {
           ${it.error && (it.status === "error" || it.status === "link") ? `<div class="snip">${esc(it.error)}</div>` : ""}</div>
         <div class="actions">
           ${it.status === "done" ? `<button class="btn sm ghost" data-reveal="${esc(it.localPath)}" title="إظهار في المجلد">${ic("folder")}</button>` : ""}
-          ${watch ? `<button class="btn sm ${it.status === "link" ? "" : "ghost"}" data-vwatch="${esc(it.key)}" title="فتح في المتصفح">${ic("external")}${it.status === "link" ? "مشاهدة" : ""}</button>` : ""}
+          ${watch ? `<a class="btn sm ${it.status === "link" ? "" : "ghost"}" href="${esc(it.link)}" target="_blank" rel="noopener" data-vwatch="${esc(it.key)}" title="فتح في المتصفح">${ic("external")}${it.status === "link" || ["youtube", "vimeo", "zoom"].includes(it.source) ? "مشاهدة" : ""}</a>` : ""}
           ${it.status === "link" ? `<button class="btn sm ghost" data-vseen="${esc(it.key)}" data-on="${it.watched ? 0 : 1}" title="${it.watched ? "إلغاء علامة «شاهدته»" : "علّمه «شاهدته»"}">${ic(it.watched ? "eye-off" : "check")}</button>` : ""}
           ${it.status === "downloading" || it.status === "queued" ? `<button class="btn sm" data-vpause="${esc(it.key)}" title="إيقاف مؤقت: يُحفظ ما نزل ويُستكمل لاحقاً">${ic("pause")}إيقاف مؤقت</button>` : ""}
           ${it.status === "paused" || (it.status === "new" && it.partSize > 0) ? `<button class="btn sm primary" data-vget="${esc(it.key)}" title="استكمال التنزيل من حيث توقف">${ic("play")}استئناف</button>` : ""}
@@ -698,7 +712,7 @@ views.videos = (v) => {
       let html = loose.length ? `<div class="list">${loose.map(row).join("")}</div>` : "";
       for (const f of fs) {
         const inside = list.filter((i) => i.folderId === f.id);
-        if (!inside.length && vidFilter !== "all") continue;
+        if (!inside.length && (vidFilter !== "all" || words.length)) continue;
         const get = inside.filter((i) => i.status === "new" || i.status === "error").map((i) => i.key);
         html += `<div class="vid-folder">
           <div class="vf-head"><div class="vid-ic drive">${ic("folder")}</div>
@@ -731,7 +745,9 @@ views.videos = (v) => {
         ${tools.error ? `<p class="err" style="margin:4px 0 0">${esc(tools.error)}</p>` : ""}</div>
       <div class="seg" id="v-q">${[["360", "360 خفيفة"], ["720", "720 واضحة"], ["1080", "1080 عالية"]].map(([k, t]) => `<button data-q="${k}" class="${tools.quality === k ? "on" : ""}">${t}</button>`).join("")}</div>
     </div>` : `<p class="hint" style="margin:10px 2px 0">${ic("monitor")} تنزيل فيديوهات يوتيوب متاح في نسخة الكمبيوتر؛ على الجوال تُفتح للمشاهدة.</p>`}
-    <div class="row wrap" style="margin:18px 0 14px"><div class="seg" id="v-filter">${[["all", "الكل"], ["todo", "غير منزّلة"], ["done", "على جهازي"], ["links", "للمشاهدة أونلاين"], ["hidden", "متجاهلة"]].map(([k, t]) => `<button data-f="${k}" class="${vidFilter === k ? "on" : ""}">${t}</button>`).join("")}</div>
+    <div class="row wrap" style="margin:18px 0 14px"><div class="seg" id="v-filter">${[["all", "الكل"], ["todo", "غير منزّلة"], ["done", "على جهازي"], ["links", "للمشاهدة أونلاين"], ["hidden", `متجاهلة${hiddenList.length ? ` (${hiddenList.length})` : ""}`]].map(([k, t]) => `<button data-f="${k}" class="${vidFilter === k ? "on" : ""}">${t}</button>`).join("")}</div>
+      <label class="vid-search">${ic("search")}<input id="v-search" type="search" placeholder="ابحث في الفيديوهات: اسم، مادة…" value="${esc(vidQuery)}" autocomplete="off"></label>
+      ${vidFilter === "hidden" && hiddenList.length ? `<button class="btn sm" id="v-showall">${ic("eye")}إظهار الكل</button>` : ""}
       ${VID.resolving ? `<span class="muted small">${ic("refresh")}جارٍ قراءة الروابط…</span>` : folders.length ? `<button class="btn sm ghost" id="v-recheck">${ic("refresh")}فحص مجلدات Drive الآن</button>` : ""}</div>
     ${Object.entries(groups).map(([course, list]) => {
       const b = courseBody(course, list);
@@ -742,7 +758,7 @@ views.videos = (v) => {
       const extra = `<div class="row" style="gap:8px">${busy ? `<span class="pill blue">${ic("download")}${busy} قيد التنزيل</span>` : ""}${get.length ? `<button class="btn sm primary" data-vgetall="${esc(get.join(","))}" data-course-name="${esc(course)}" title="تنزيل كل ما لم يُنزّل من هذه المادة">${ic("download")}تنزيل الكل (${get.length})</button>` : ""}<span class="pill gray">${list.length}</span></div>`;
       return `<div class="card" style="margin-bottom:16px">${cardHead("book", esc(course), extra)}${b}</div>`;
     }).join("")
-      || `<div class="card">${empty("video", mode === "off" ? "جلب الفيديوهات متوقف. اختر «تلقائي» أو «يدوي»" : items.length ? "لا شيء هنا" : "لم يُعثر على فيديوهات بعد")}
+      || `<div class="card">${empty("video", mode === "off" ? "جلب الفيديوهات متوقف. اختر «تلقائي» أو «يدوي»" : words.length ? `لا توجد فيديوهات تطابق «${esc(vidQuery)}»` : items.length ? "لا شيء هنا" : "لم يُعثر على فيديوهات بعد")}
         ${mode !== "off" && !items.length ? `<p class="hint" style="text-align:center;max-width:520px;margin:0 auto 6px">يبحث البرنامج في كل مادة عن ملفات الفيديو وروابط يوتيوب وGoogle Drive وZoom. إذا كان الدكتور يرسل الروابط في مجموعة واتساب أو تيليجرام، أضفها بزر «إضافة رابط».</p>` : ""}</div>`}`;
     $("#v-add").addEventListener("click", addVideoLink);
     $$("#v-q button").forEach((b) => b.addEventListener("click", async () => {
@@ -757,6 +773,13 @@ views.videos = (v) => {
       await refresh(); tick();
     }));
     $$("#v-filter button").forEach((b) => b.addEventListener("click", () => { vidFilter = b.dataset.f; draw(); }));
+    const sq = $("#v-search");
+    sq.addEventListener("input", () => { vidQuery = sq.value; draw(); });
+    if (keepFocus) { sq.focus(); sq.setSelectionRange(keepFocus[0], keepFocus[1]); }
+    $("#v-showall")?.addEventListener("click", async () => {
+      await api("/api/videos/hide", { keys: hiddenList.map((i) => i.key), hide: false });
+      toast(`أُظهرت ${hiddenList.length} من الفيديوهات`, "eye"); vidFilter = "all"; tick();
+    });
   };
   // one click handler for the rows (they are redrawn every second while downloading)
   v.onclick = async (e) => {
@@ -775,12 +798,14 @@ views.videos = (v) => {
       }
       else if (d.vget) await api("/api/videos/get", { keys: [d.vget] });
       else if (d.vgetall) { const r = await api("/api/videos/get", { keys: d.vgetall.split(",") }); toast(d.courseName ? `بدأ تنزيل ${r.queued} من «${d.courseName}»` : "بدأ تنزيل ملفات المجلد", "download"); }
-      else if (d.vhide) await api("/api/videos/hide", { keys: [d.vhide], hide: true });
+      else if (d.vhide) { await api("/api/videos/hide", { keys: [d.vhide], hide: true }); toast("أُخفي. تجده في «متجاهلة» لإظهاره من جديد", "eye-off", 5000); }
       else if (d.vshow) await api("/api/videos/hide", { keys: [d.vshow], hide: false });
       else if (d.vseen) await api("/api/videos/watched", { keys: [d.vseen], on: d.on === "1" });
       else if (d.vwatch) {
+        // a real link: the browser opens it in a new tab by itself; the Android app opens it through the system
         const it = VID.items.find((i) => i.key === d.vwatch);
-        if (it?.link) { openUrl(it.link); if (it.status === "link" && !it.watched) api("/api/videos/watched", { keys: [it.key], on: true }); }
+        if (H.classList.contains("on-app")) { e.preventDefault(); if (it?.link) openUrl(it.link); }
+        if (it && it.status === "link" && !it.watched) api("/api/videos/watched", { keys: [it.key], on: true });
       } else if (d.vrm) {
         await api("/api/videos/removelink", { key: d.vrm }); toast("أُزيل الرابط", "trash");
       }
