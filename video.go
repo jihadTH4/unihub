@@ -304,17 +304,29 @@ func queueVideos(keys []string, retry bool) int {
 
 // stopVideos cancels the current download and empties the queue. Partial files are kept,
 // so the next download resumes where it stopped.
-func stopVideos() {
+// stopVideos: «إيقاف الكل» keeps what was downloaded (the next «تنزيل الكل» continues from there);
+// «إلغاء الكل» (cancel) also throws away the unfinished pieces of every waiting, paused or running video.
+func stopVideos(cancelAll bool) {
 	stMu.Lock()
 	for _, r := range st.Videos {
-		if r.Status == "queued" {
+		switch {
+		case r.Status == "queued":
 			r.Status = "new"
+			if cancelAll {
+				removePart(r)
+			}
+		case cancelAll && (r.Status == "paused" || r.Status == "new" && r.Part != ""):
+			r.Status = "new"
+			removePart(r)
 		}
 	}
 	stMu.Unlock()
 	vpMu.Lock()
 	vidStopped.Store(true)
 	if vidCancel != nil {
+		if cancelAll {
+			vidAction = "cancel"
+		}
 		vidCancel()
 	}
 	vpMu.Unlock()

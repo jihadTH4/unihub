@@ -332,7 +332,7 @@ func newServer(port int) http.Handler {
 			case "auto":
 				go queueVideos(nil, false)
 			case "off":
-				go stopVideos()
+				go stopVideos(false)
 			}
 		}
 		writeJSON(w, map[string]any{"ok": true})
@@ -413,7 +413,11 @@ func newServer(port int) http.Handler {
 		writeJSON(w, map[string]any{"ok": true})
 	})
 	mux.HandleFunc("/api/videos/stop", func(w http.ResponseWriter, r *http.Request) {
-		stopVideos()
+		var req struct {
+			Cancel bool `json:"cancel"`
+		}
+		readBody(r, &req)
+		stopVideos(req.Cancel)
 		writeJSON(w, map[string]any{"ok": true})
 	})
 	mux.HandleFunc("/api/videos/hide", func(w http.ResponseWriter, r *http.Request) {

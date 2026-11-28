@@ -854,3 +854,14 @@ a.vid-thumb { display: flex; align-items: center; justify-content: center; }
 .vid-search:focus-within { border-color: var(--gold-2); box-shadow: 0 0 0 3px var(--gold-soft); }
 .vid-search input { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; color: var(--ink); font: inherit; font-size: 13.5px; padding: 9px 0; }
 @media (max-width: 760px) { .vid-search { max-width: none; flex-basis: 100%; order: -1; } }
+
+/* «إيقاف الكل / إلغاء الكل» stays on screen while videos download */
+.vid-dock { position: sticky; bottom: 14px; z-index: 30; margin-top: 18px; display: flex; align-items: center; gap: 14px; flex-wrap: wrap;
+  padding: 10px 14px; border-radius: 16px; background: var(--surface); border: 1px solid var(--line); box-shadow: 0 10px 30px rgba(0,0,0,.18); }
+.vid-dock .vd-info { display: flex; align-items: center; gap: 10px; flex: 1 1 200px; min-width: 0; }
+.vid-dock .vd-info > .icon { color: var(--gold-2); flex: none; }
+.vid-dock .vd-info div { min-width: 0; display: flex; flex-direction: column; }
+.vid-dock .vd-info span { color: var(--muted); font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.vid-dock .vd-bar { flex: 1 1 120px; height: 6px; border-radius: 6px; background: var(--line); overflow: hidden; }
+.vid-dock .vd-bar i { display: block; height: 100%; background: var(--gold-2); border-radius: 6px; transition: width .4s; }
+.mode-phone .vid-dock { bottom: 76px; }

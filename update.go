@@ -176,6 +176,11 @@ func checkUpdate() (*ReleaseInfo, error) {
 		} `json:"assets"`
 	}
 	if err := ghGet("/repos/"+repo+"/releases/latest", &rel); err != nil {
+		// the GitHub API allows 60 requests an hour per network without an account (403 when
+		// several copies share one connection): the release pages on github.com have no such limit
+		if web, werr := latestFromWeb(repo); werr == nil {
+			return finishCheck(web)
+		}
 		setUpd(func(u *UpdateState) { u.Error = err.Error() })
 		return nil, err
 	}
@@ -188,6 +193,48 @@ func checkUpdate() (*ReleaseInfo, error) {
 			info.sumURL = a.URL
 		}
 	}
+	return finishCheck(info)
+}
+
+// latestFromWeb reads the latest release without the API: github.com/<repo>/releases/latest
+// redirects to .../releases/tag/vX.Y.Z, and the files sit at .../releases/download/vX.Y.Z/<name>.
+func latestFromWeb(repo string) (*ReleaseInfo, error) {
+	base := "https://github.com/" + repo
+	if os.Getenv("UNIHUB_GH_API") != "" {
+		base = ghAPI() + "/web/" + repo // tests
+	}
+	c := &http.Client{Timeout: 20 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	req, _ := http.NewRequest("GET", base+"/releases/latest", nil)
+	req.Header.Set("User-Agent", "UniHub/"+Version)
+	resp, err := c.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	resp.Body.Close()
+	loc := resp.Header.Get("Location")
+	i := strings.LastIndex(loc, "/releases/tag/")
+	if resp.StatusCode/100 != 3 || i < 0 {
+		return nil, fmt.Errorf("no release redirect (HTTP %d)", resp.StatusCode)
+	}
+	tag := loc[i+len("/releases/tag/"):]
+	if !strings.HasPrefix(tag, "v") || strings.ContainsAny(tag, "/?#") {
+		return nil, errors.New("bad tag")
+	}
+	dl := base + "/releases/download/" + tag + "/"
+	info := &ReleaseInfo{Version: strings.TrimPrefix(tag, "v"), URL: base + "/releases/tag/" + tag,
+		exeURL: dl + updateAsset(), sumURL: dl + "checksums.txt"}
+	// the notes come from the repository file of that version (not the API either)
+	if r, err := httpClient.Get("https://raw.githubusercontent.com/" + repo + "/" + tag + "/RELEASE_NOTES.md"); err == nil {
+		if r.StatusCode == 200 {
+			b, _ := io.ReadAll(io.LimitReader(r.Body, 64<<10))
+			info.Notes = string(b)
+		}
+		r.Body.Close()
+	}
+	return info, nil
+}
+
+func finishCheck(info *ReleaseInfo) (*ReleaseInfo, error) {
 	if !newerVersion(info.Version, Version) {
 		setUpd(func(u *UpdateState) { u.Available = nil; u.Error = "" })
 		return nil, nil

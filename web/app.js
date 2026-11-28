@@ -728,9 +728,19 @@ views.videos = (v) => {
       return html;
     };
     const mode = VID.mode, tools = VID.tools || {};
+    const queuedN = items.filter((i) => i.status === "queued" || i.status === "downloading").length;
+    const active = p.running || queuedN > 0;
+    const cur = p.running ? items.find((i) => i.key === p.key) : null;
+    const curPct = p.running && p.total ? Math.min(100, Math.round((p.done / p.total) * 100)) : 0;
+    // always on screen while downloading, wherever the page is scrolled
+    const dock = active ? `<div class="vid-dock" role="region" aria-label="التنزيل الجاري">
+      <div class="vd-info">${ic("download")}<div><b>${queuedN ? `${queuedN} قيد التنزيل` : "جارٍ التنزيل"}</b><span dir="auto">${cur ? esc(cur.name) + (curPct ? ` · ${curPct}%` : "") : "بالانتظار…"}</span></div></div>
+      <div class="vd-bar"><i style="width:${curPct}%"></i></div>
+      <div class="row" style="gap:8px"><button class="btn sm" data-vstopall="1" title="يتوقف كل شيء ويبقى ما نزل، ويكمل من حيث توقف عند «تنزيل الكل»">${ic("pause")}إيقاف الكل</button><button class="btn sm danger" data-vcancelall="1" title="يتوقف كل شيء ويُحذف الجزء الناقص">${ic("x")}إلغاء الكل</button></div>
+    </div>` : "";
     v.innerHTML = head("الفيديوهات", "فيديوهات المحاضرات من المودل، ومن روابط يوتيوب وGoogle Drive وZoom التي يضعها الدكتور",
-      `<button class="btn" id="v-add">${ic("plus")}إضافة رابط</button>` + (p.running || items.some((i) => i.status === "queued")
-        ? `<button class="btn" id="v-stop">${ic("stop")}إيقاف التنزيل</button>`
+      `<button class="btn" id="v-add">${ic("plus")}إضافة رابط</button>` + (active
+        ? `<button class="btn" data-vstopall="1">${ic("pause")}إيقاف الكل</button><button class="btn danger" data-vcancelall="1">${ic("x")}إلغاء الكل</button>`
         : waiting ? `<button class="btn primary" id="v-all">${ic("download")}تنزيل الكل (${waiting})</button>` : "")) + `
     <div class="stats vid-stats">
       <div class="stat"><div class="ic">${ic("video", "lg")}</div><div><b>${visible.length}</b><span>فيديو وملف في موادك</span></div></div>
@@ -767,7 +777,7 @@ views.videos = (v) => {
       await api("/api/settings", { videoQuality: b.dataset.q }); toast("حُفظت الجودة للتنزيلات القادمة", "check"); tick();
     }));
     $("#v-all")?.addEventListener("click", async () => { await api("/api/videos/get", {}); toast("بدأ التنزيل", "download"); tick(); });
-    $("#v-stop")?.addEventListener("click", async () => { await api("/api/videos/stop", {}); toast("أُوقف التنزيل. سيُستكمل من حيث توقف عند البدء من جديد", "stop", 5000); tick(); });
+    if (dock) v.insertAdjacentHTML("beforeend", dock);
     $("#v-recheck")?.addEventListener("click", async () => { await api("/api/videos/refresh", {}); toast("جارٍ فحص المجلدات", "refresh"); setTimeout(tick, 400); });
     $$("#v-mode button").forEach((b) => b.addEventListener("click", async () => {
       await api("/api/settings", { videos: b.dataset.m });
@@ -785,11 +795,18 @@ views.videos = (v) => {
   };
   // one click handler for the rows (they are redrawn every second while downloading)
   v.onclick = async (e) => {
-    const b = e.target.closest("[data-vget],[data-vgetall],[data-vhide],[data-vshow],[data-vwatch],[data-vseen],[data-vrm],[data-vpause],[data-vcancel]");
+    const b = e.target.closest("[data-vget],[data-vgetall],[data-vhide],[data-vshow],[data-vwatch],[data-vseen],[data-vrm],[data-vpause],[data-vcancel],[data-vstopall],[data-vcancelall]");
     if (!b) return;
     e.stopPropagation();
     const d = b.dataset;
     try {
+      if (d.vstopall) { await api("/api/videos/stop", {}); toast("أُوقف كل التنزيل، وما نزل محفوظ. «تنزيل الكل» يكمل من حيث توقف", "pause", 5000); tick(); return; }
+      if (d.vcancelall) {
+        modal(`<h2>${ic("x")}إلغاء كل التنزيلات</h2><p class="muted" style="margin:12px 0">سيتوقف التنزيل الجاري وكل ما في الانتظار أو الموقوف مؤقتاً، ويُحذف الجزء الناقص منها فقط. الفيديوهات المكتملة على جهازك لا تُمس.</p>
+          <div class="row"><span class="spacer"></span><button class="btn ghost" data-close>رجوع</button><button class="btn danger" id="vca-ok">إلغاء الكل</button></div>`);
+        $("#vca-ok").addEventListener("click", async () => { closeModal(); try { await api("/api/videos/stop", { cancel: true }); toast("أُلغيت كل التنزيلات", "x"); } catch (er) { toast(er.message, "alert"); } tick(); });
+        return;
+      }
       if (d.vpause) { await api("/api/videos/pause", { key: d.vpause }); toast("أُوقف مؤقتاً. اضغط «استئناف» ليكمل من حيث توقف", "pause"); }
       else if (d.vcancel) {
         const it = VID.items.find((i) => i.key === d.vcancel);
