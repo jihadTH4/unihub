@@ -15,6 +15,7 @@ import (
 	"regexp"
 	"runtime"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -65,6 +66,8 @@ type VideoRec struct {
 	Prev     string `json:"prev,omitempty"`     // status before it was hidden
 	Part     string `json:"part,omitempty"`     // unfinished download (.part) kept for resuming
 	PartSize int64  `json:"partSize,omitempty"` // filled by videoList
+	Checked  int64  `json:"checked,omitempty"`  // YouTube playlist: when its videos were last listed
+	Count    int    `json:"count,omitempty"`    // YouTube playlist: number of videos in it
 }
 
 var resolveMu sync.Mutex
@@ -85,8 +88,55 @@ var mediaLinkRe = regexp.MustCompile(`(?i)https?://[^"'\s<>]+?\.(?:mp4|m4v|mov|m
 
 // videoFinder collects the videos of one course during a sync.
 type videoFinder struct {
-	m  *Moodle
-	cr CourseRec
+	m    *Moodle
+	cr   CourseRec
+	urls map[int]string // cmid of each "URL" activity → its real address
+}
+
+// urlActivities maps the course's "URL" activities to their real addresses: from the course
+// contents, and (only when some are missing there) from mod_url_get_urls_by_courses.
+func urlActivities(m *Moodle, courseID int, secs []Section, on bool) map[int]string {
+	res := map[int]string{}
+	if !on {
+		return res
+	}
+	missing := false
+	for _, sec := range secs {
+		for _, mod := range sec.Modules {
+			if mod.ModName != "url" {
+				continue
+			}
+			for _, f := range mod.Contents {
+				if f.FileURL != "" && !m.sameSite(f.FileURL) {
+					res[mod.ID] = f.FileURL
+					break
+				}
+			}
+			if res[mod.ID] == "" {
+				missing = true
+			}
+		}
+	}
+	if missing {
+		if more, err := m.URLActivities(courseID); err == nil {
+			for id, u := range more {
+				if res[id] == "" && !m.sameSite(u) {
+					res[id] = u
+				}
+			}
+		}
+	}
+	return res
+}
+
+// moodleActivityID returns the cmid of a link to an activity on the Moodle site (…/mod/url/view.php?id=N).
+func moodleActivityID(raw string) int {
+	u, err := url.Parse(raw)
+	if err != nil || !strings.HasSuffix(u.Path, "/mod/url/view.php") {
+		return 0
+	}
+	id, _ := strconv.Atoi(u.Query().Get("id"))
+	return id
 }
 
 // fromHTML picks video links out of course text (labels, intros, section summaries, pages).
@@ -111,7 +161,15 @@ func (v videoFinder) fromHTML(sec Section, title, h string) {
 	ls := linksInHTML(h)
 	for _, l := range ls {
 		if v.m.sameSite(l[0]) {
-			continue
+			// a link to a "URL" activity of this course: use the address it opens
+			to := v.urls[moodleActivityID(l[0])]
+			if to == "" {
+				if li, ok := classifyLink(l[0]); !ok || li.Src == SrcWeb {
+					continue // an ordinary Moodle page (a redirect that carries a video link is kept)
+				}
+				to = l[0]
+			}
+			l[0] = to
 		}
 		t := l[1]
 		if t == "" && len(ls) == 1 {

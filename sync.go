@@ -92,7 +92,8 @@ type State struct {
 	Videos        map[string]*VideoRec    `json:"videos"`
 	Calendar      []CalItem               `json:"calendar"`
 	DriveFolders  map[string]*DriveFolder `json:"driveFolders"`
-	PageScan      map[string]int64        `json:"pageScan"` // Moodle pages already searched for video links
+	PageScan      map[string]int64        `json:"pageScan"`             // Moodle pages already searched for video links
+	ShortLinks    map[string]string       `json:"shortLinks,omitempty"` // short links (bit.ly…) → where they lead
 }
 
 type SyncStatus struct {
@@ -130,6 +131,9 @@ func loadState() {
 	}
 	if st.DriveFolders == nil {
 		st.DriveFolders = map[string]*DriveFolder{}
+	}
+	if st.ShortLinks == nil {
+		st.ShortLinks = map[string]string{}
 	}
 	if st.PageScan == nil {
 		st.PageScan = map[string]int64{}
@@ -344,7 +348,7 @@ func doSync(c Config) error {
 			errs = append(errs, cr.Name+": "+err.Error())
 			continue
 		}
-		vf := videoFinder{m: m, cr: cr}
+		vf := videoFinder{m: m, cr: cr, urls: urlActivities(m, cr.ID, secs, videosOn)}
 		for _, sec := range secs {
 			if videosOn {
 				vf.fromHTML(sec, sec.Name, sec.Summary)
@@ -353,6 +357,13 @@ func doSync(c Config) error {
 				if videosOn {
 					vf.fromHTML(sec, mod.Name, mod.Description)
 				}
+				if videosOn && mod.ModName == "url" {
+					// the activity's real address, even when the site lists it without contents or
+					// as a Moodle page that only forwards to it (two clicks to reach the video)
+					if to := vf.urls[mod.ID]; to != "" {
+						addLink(cr.ID, cr.Name, html.UnescapeString(sec.Name), html.UnescapeString(mod.Name), to, false)
+					}
+				}
 				switch mod.ModName {
 				case "page", "url", "label":
 					// videos placed inside a page, or a link to a video file on the Moodle site
@@ -360,7 +371,7 @@ func doSync(c Config) error {
 						if !videosOn || f.FileURL == "" {
 							continue
 						}
-						if !m.sameSite(f.FileURL) {
+						if !m.sameSite(f.FileURL) || mod.ModName == "url" && !strings.Contains(f.FileURL, "pluginfile.php") {
 							// a link to YouTube, Google Drive, Zoom… (vlinks.go)
 							addLink(cr.ID, cr.Name, html.UnescapeString(sec.Name), html.UnescapeString(mod.Name), f.FileURL, false)
 							continue

@@ -104,15 +104,21 @@ func classifyLink(raw string) (linkInfo, bool) {
 	q := u.Query()
 	switch {
 	case host == "youtu.be":
-		if id := segs[0]; ytIDRe.MatchString(id) {
+		if id := segs[0]; ytVideoID(id) {
 			return ytInfo(id), true
 		}
 	case host == "youtube.com" || host == "youtube-nocookie.com" || host == "music.youtube.com":
-		if id := q.Get("v"); ytIDRe.MatchString(id) {
+		if id := q.Get("v"); ytVideoID(id) {
 			return ytInfo(id), true
 		}
-		if len(segs) >= 2 && (segs[0] == "embed" || segs[0] == "shorts" || segs[0] == "live" || segs[0] == "v") && ytIDRe.MatchString(segs[1]) {
+		// embed/videoseries?list=… is a whole playlist, not a video called "videoseries"
+		if len(segs) >= 2 && (segs[0] == "embed" || segs[0] == "shorts" || segs[0] == "live" || segs[0] == "v") && ytVideoID(segs[1]) {
 			return ytInfo(segs[1]), true
+		}
+		if segs[0] == "attribution_link" { // youtube.com/attribution_link?u=/watch%3Fv%3D…
+			if u := q.Get("u"); strings.HasPrefix(u, "/") {
+				return classifyLink("https://www.youtube.com" + u)
+			}
 		}
 		if l := q.Get("list"); l != "" && regexp.MustCompile(`^[A-Za-z0-9_-]{10,}$`).MatchString(l) {
 			return linkInfo{Src: SrcYouTube, Kind: "playlist", ID: l, URL: "https://www.youtube.com/playlist?list=" + l}, true
@@ -165,7 +171,112 @@ func classifyLink(raw string) (linkInfo, bool) {
 	if isMedia(path.Base(u.Path)) {
 		return linkInfo{Src: SrcWeb, ID: shortHash(raw), URL: raw}, true
 	}
+	// a link that only forwards to the video: Google/Outlook/Facebook redirects, Moodle
+	// "redirect.php?url=", youtube.com/redirect?q=… — look inside its parameters
+	return nestedLink(u, 0)
+}
+
+// ytVideoID: an 11-character YouTube id (not one of YouTube's own path words of that length).
+func ytVideoID(id string) bool {
+	return ytIDRe.MatchString(id) && id != "videoseries" && id != "live_stream"
+}
+
+// nestedLink finds a video link carried inside another link's parameters.
+func nestedLink(u *url.URL, depth int) (linkInfo, bool) {
+	if depth > 3 {
+		return linkInfo{}, false
+	}
+	vals := u.Query()
+	if u.Fragment != "" { // some wrappers keep it after #
+		if fq, err := url.ParseQuery(u.Fragment); err == nil {
+			for k, v := range fq {
+				vals[k] = append(vals[k], v...)
+			}
+		}
+	}
+	for _, vs := range vals {
+		for _, v := range vs {
+			v = strings.TrimSpace(v)
+			if strings.HasPrefix(v, "//") {
+				v = "https:" + v
+			}
+			if !strings.HasPrefix(v, "http://") && !strings.HasPrefix(v, "https://") {
+				continue
+			}
+			if li, ok := classifyLink(v); ok {
+				return li, true
+			}
+			if inner, err := url.Parse(v); err == nil {
+				if li, ok := nestedLink(inner, depth+1); ok {
+					return li, true
+				}
+			}
+		}
+	}
 	return linkInfo{}, false
+}
+
+// Short links (bit.ly…) hide where they lead: they are followed once and remembered.
+var shortHosts = map[string]bool{"bit.ly": true, "bitly.com": true, "tinyurl.com": true, "t.ly": true, "rb.gy": true, "cutt.ly": true,
+	"shorturl.at": true, "goo.gl": true, "ow.ly": true, "is.gd": true, "s.id": true, "t.co": true, "buff.ly": true, "rebrand.ly": true,
+	"tiny.cc": true, "shorturl.me": true, "v.gd": true, "lnkd.in": true, "qrco.de": true, "linktr.ee": false}
+
+var shortTest = "" // tests: a local server stands in for the short-link site
+
+func expandShort(raw string) string {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil {
+		return raw
+	}
+	host := strings.TrimPrefix(strings.ToLower(u.Hostname()), "www.")
+	if !shortHosts[host] && !(shortTest != "" && strings.HasPrefix(raw, shortTest)) {
+		return raw
+	}
+	stMu.RLock()
+	to, ok := st.ShortLinks[raw]
+	stMu.RUnlock()
+	if ok {
+		if to == "" {
+			return raw
+		}
+		return to
+	}
+	final := ""
+	cl := &http.Client{Timeout: 12 * time.Second, CheckRedirect: func(req *http.Request, via []*http.Request) error {
+		// stop at the first hop that is a link we know (YouTube, Drive...): no need to load that site
+		if li, ok := classifyLink(req.URL.String()); ok && li.Src != SrcWeb {
+			final = req.URL.String()
+			return http.ErrUseLastResponse
+		}
+		if len(via) >= 8 {
+			return http.ErrUseLastResponse
+		}
+		return nil
+	}}
+	req, err := http.NewRequest("GET", raw, nil)
+	if err != nil {
+		return raw
+	}
+	req.Header.Set("User-Agent", uaBrowser)
+	resp, err := cl.Do(req)
+	if err == nil {
+		if final == "" {
+			final = resp.Request.URL.String()
+		}
+		resp.Body.Close()
+	} else if final == "" {
+		return raw // offline: try again next time
+	}
+	if final == raw {
+		final = ""
+	}
+	stMu.Lock()
+	st.ShortLinks[raw] = final
+	stMu.Unlock()
+	if final == "" {
+		return raw
+	}
+	return final
 }
 
 func ytInfo(id string) linkInfo {
@@ -249,7 +360,12 @@ func linksInHTML(h string) [][2]string {
 func addLink(courseID int, course, section, title, raw string, manual bool) bool {
 	li, ok := classifyLink(raw)
 	if !ok {
-		return false
+		if to := expandShort(raw); to != raw {
+			li, ok = classifyLink(to)
+		}
+		if !ok {
+			return false
+		}
 	}
 	title = strings.TrimSpace(title)
 	if t := strings.ToLower(title); t == strings.ToLower(raw) || strings.HasPrefix(t, "http") {
@@ -443,6 +559,7 @@ func resolveLinks() {
 	stMu.Unlock()
 	saveState()
 	writeShortcuts()
+	expandPlaylists()
 }
 
 func driveIDRK(r *VideoRec) (string, string) {
@@ -482,6 +599,7 @@ func init() {
 	// test hook: a local server that imitates YouTube and Google Drive
 	if b := os.Getenv("UNIHUB_WEB_TEST"); b != "" {
 		ytOembed, driveDLBase, driveFolderURL = b+"/oembed", b+"/download", b+"/embeddedfolderview"
+		shortTest = b + "/s/"
 	}
 }
 

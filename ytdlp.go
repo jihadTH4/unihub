@@ -661,16 +661,108 @@ func downloadYT(r *VideoRec, dir string, t int64) error {
 	return nil
 }
 
-// enableYTDownloads turns the YouTube / Vimeo / Zoom links found before this version into
-// downloadable videos (they used to be watch-only).
-func enableYTDownloads() {
+// expandPlaylists lists the videos of YouTube playlists (a teacher often shares one playlist for
+// the whole course): each video then appears on its own and can be downloaded. Re-read every 12 h.
+func expandPlaylists() {
 	if !ytdlpSupported() {
 		return
 	}
+	type pl struct {
+		key, link, course, section string
+		courseID                   int
+		manual                     bool
+	}
+	var list []pl
+	stMu.RLock()
+	for k, r := range st.Videos {
+		if strings.HasPrefix(k, "ytl:") && r.Status != "hidden" && time.Since(time.Unix(r.Checked, 0)) > 12*time.Hour {
+			list = append(list, pl{k, r.Link, r.Course, r.Section, r.CourseID, r.Manual})
+		}
+	}
+	stMu.RUnlock()
+	if len(list) == 0 {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	defer cancel()
+	exe := os.Getenv("UNIHUB_YTDLP")
+	if exe == "" {
+		toolsMu.Lock()
+		var err error
+		exe, err = ensureTool(ctx, toolYTDLP, nil)
+		toolsMu.Unlock()
+		if err != nil {
+			log.Println("playlists:", err)
+			return
+		}
+	}
+	for _, p := range list {
+		c, cancel1 := context.WithTimeout(ctx, 90*time.Second)
+		cmd := hidden(exec.CommandContext(c, exe, "--ignore-config", "--flat-playlist", "--encoding", "utf-8", "--playlist-end", "300",
+			"--print", "UHL %(id)s\t%(playlist_title)s\t%(title)s", "--", p.link))
+		cmd.Cancel = func() error { return killTree(cmd) }
+		cmd.Env = append(os.Environ(), "PYTHONIOENCODING=utf-8", "PYTHONUTF8=1")
+		out, err := cmd.Output()
+		cancel1()
+		title, n := "", 0
+		for _, line := range strings.Split(string(out), "\n") {
+			f := strings.SplitN(strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(line), "UHL ")), "\t", 3)
+			if !strings.HasPrefix(strings.TrimSpace(line), "UHL ") || len(f) < 3 || !ytVideoID(f[0]) {
+				continue
+			}
+			if title == "" && f[1] != "NA" {
+				title = f[1]
+			}
+			vt := f[2]
+			if vt == "NA" || vt == "[Private video]" || vt == "[Deleted video]" {
+				continue
+			}
+			sec := "قائمة تشغيل"
+			if title != "" {
+				sec += ": " + title
+			}
+			addLink(p.courseID, p.course, sec, vt, "https://www.youtube.com/watch?v="+f[0], p.manual)
+			stMu.Lock()
+			if r := st.Videos["yt:"+f[0]]; r != nil && !r.Resolved {
+				r.Name, r.Resolved = sanitizeName(vt), true
+			}
+			stMu.Unlock()
+			n++
+		}
+		stMu.Lock()
+		if r := st.Videos[p.key]; r != nil {
+			r.Checked = time.Now().Unix()
+			if n > 0 {
+				r.Count, r.Error = n, ""
+				if title != "" {
+					r.Name = sanitizeName(title)
+				}
+			} else if err != nil {
+				r.Error = "تعذرت قراءة قائمة التشغيل، ستُعاد المحاولة لاحقاً"
+				r.Checked = time.Now().Add(-11 * time.Hour).Unix() // retry in an hour
+			}
+		}
+		stMu.Unlock()
+		log.Printf("playlist %s: %d videos", p.key, n)
+	}
+	saveState()
+}
+
+// enableYTDownloads turns the YouTube / Vimeo / Zoom links found before this version into
+// downloadable videos (they used to be watch-only).
+func enableYTDownloads() {
 	stMu.Lock()
 	n := 0
+	// before 1.9.2, embedded playlists ("embed/videoseries") and live embeds were read as videos
+	// with the id "videoseries" / "live_stream", whose link led to YouTube's home page
+	for _, bad := range []string{"yt:videoseries", "yt:live_stream"} {
+		if r := st.Videos[bad]; r != nil && r.Status != "done" && r.Status != "downloading" {
+			delete(st.Videos, bad)
+			n++
+		}
+	}
 	for _, r := range st.Videos {
-		if !ytSource(r.Source) || strings.HasPrefix(r.Key, "ytl:") {
+		if !ytdlpSupported() || !ytSource(r.Source) || strings.HasPrefix(r.Key, "ytl:") {
 			continue
 		}
 		if r.Status == "link" {

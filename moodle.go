@@ -175,6 +175,27 @@ type Section struct {
 	Modules []Module `json:"modules"`
 }
 
+// URLActivities returns the real address of each "URL" activity of a course (by its cmid):
+// some sites list these activities without their address in the course contents.
+func (m *Moodle) URLActivities(courseID int) (map[int]string, error) {
+	var out struct {
+		URLs []struct {
+			Coursemodule int    `json:"coursemodule"`
+			ExternalURL  string `json:"externalurl"`
+		} `json:"urls"`
+	}
+	if err := m.call("mod_url_get_urls_by_courses", map[string]string{"courseids[0]": strconv.Itoa(courseID)}, &out); err != nil {
+		return nil, err
+	}
+	res := map[int]string{}
+	for _, u := range out.URLs {
+		if u.ExternalURL != "" {
+			res[u.Coursemodule] = strings.TrimSpace(u.ExternalURL)
+		}
+	}
+	return res, nil
+}
+
 func (m *Moodle) CourseContents(courseID int) ([]Section, error) {
 	var s []Section
 	err := m.call("core_course_get_contents", map[string]string{"courseid": strconv.Itoa(courseID)}, &s)
