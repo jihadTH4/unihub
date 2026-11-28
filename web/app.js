@@ -254,7 +254,7 @@ function render(fresh) {
   if (!S) return;
   const v = $("#view");
   const fn = views[current] || views.home;
-  if (fresh || !["search", "import", "settings", "setup", "course", "feedback", "links", "images", "videos"].includes(current)) {
+  if (fresh || !["search", "import", "settings", "setup", "course", "feedback", "links", "images", "videos", "calendar"].includes(current)) {
     const html = fn(v, fresh);
     // the 5-second refresh rebuilds the page only when something changed (smoother on weak devices)
     if (typeof html === "string" && (fresh || html !== lastHTML)) v.innerHTML = html;
@@ -596,6 +596,265 @@ views.assignments = () => {
     <div class="card" style="margin-bottom:20px">${cardHead("clock", `مطلوبة الآن <span class="pill red">${open.length}</span>`)}<div class="list">${open.map(row).join("") || empty("check-circle", "لا توجد واجبات مطلوبة")}</div></div>
     <div class="card">${cardHead("archive", `المُسلّمة والسابقة <span class="pill gray">${rest.length}</span>`)}<div class="list">${rest.map(row).join("") || empty("archive", "—")}</div></div>`;
 };
+
+/* ================= calendar ================= */
+// Everything with a date in one place: assignment deadlines, Moodle events (quizzes, course and
+// site events) and the user's own appointments (weekly lectures, exams, study sessions).
+const CAL_KINDS = {
+  assign: { t: "واجب", i: "tasks", c: "red" },
+  quiz: { t: "اختبار المودل", i: "check-circle", c: "violet" },
+  moodle: { t: "حدث المودل", i: "calendar", c: "blue" },
+  lecture: { t: "محاضرة", i: "cap", c: "green" },
+  exam: { t: "امتحان", i: "alert", c: "amber" },
+  study: { t: "دراسة", i: "book", c: "gold" },
+  other: { t: "موعد", i: "clock", c: "gray" },
+};
+const MY_KINDS = ["lecture", "exam", "study", "other"];
+const WEEKDAYS = ["السبت", "الأحد", "الاثنين", "الثلاثاء", "الأربعاء", "الخميس", "الجمعة"], WD_SHORT = ["س", "ح", "ن", "ث", "ر", "خ", "ج"];
+const fmtMonthY = new Intl.DateTimeFormat("ar-u-nu-latn", { month: "long", year: "numeric" });
+const fmtDayLong = new Intl.DateTimeFormat("ar-u-nu-latn", { weekday: "long", day: "numeric", month: "long" });
+const fmtTime = new Intl.DateTimeFormat("ar-u-nu-latn", { hour: "numeric", minute: "2-digit" });
+const dayKey = (d) => `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`;
+const startOfDay = (d) => new Date(d.getFullYear(), d.getMonth(), d.getDate());
+const pad2 = (n) => String(n).padStart(2, "0");
+const kindOf = (k) => CAL_KINDS[k] || CAL_KINDS.other;
+const kindColor = (k) => { const c = kindOf(k).c; return c === "gray" ? "var(--muted)" : c === "gold" ? "var(--gold-ink)" : `var(--${c})`; };
+
+let calIndex = [];
+let CAL = null, calView = null, calMonth = null, calSel = null, calOff = new Set();
+try { calOff = new Set(JSON.parse(localStorage.getItem("uh-cal-off") || "[]")); } catch (e) {}
+
+async function loadCalendar() { CAL = await api("/api/calendar"); return CAL; }
+
+// weekly appointments repeat at the same local clock time (setDate keeps it across DST)
+function occurrences(e, from, to) {
+  const out = [];
+  if (e.repeat !== "weekly") { if (e.start >= from && e.start <= to) out.push(e.start); return out; }
+  const skip = new Set(e.skip || []);
+  const d = new Date(e.start * 1000);
+  for (let i = 0; i < 600; i++) {
+    const s = Math.floor(d.getTime() / 1000);
+    if (s > to || (e.until && s > e.until + 86399)) break;
+    if (s >= from && !skip.has(s)) out.push(s);
+    d.setDate(d.getDate() + 7);
+  }
+  return out;
+}
+
+function calItems(from, to) {
+  const out = [];
+  if (!CAL) return out;
+  for (const a of CAL.assignments || [])
+    if (a.due >= from && a.due <= to) out.push({ kind: "assign", t: a.due, title: a.name, course: a.course, ref: a });
+  for (const m of CAL.moodle || [])
+    if (m.start >= from && m.start <= to) out.push({ kind: m.module === "quiz" ? "quiz" : "moodle", t: m.start, end: m.duration ? m.start + m.duration : 0, title: m.name, course: m.course, ref: m });
+  for (const e of CAL.mine || [])
+    for (const s of occurrences(e, from, to))
+      out.push({ kind: e.kind, t: s, end: e.minutes ? s + e.minutes * 60 : 0, title: e.title || e.course, course: e.title ? e.course : "", ref: e, mine: true });
+  return out.filter((i) => !calOff.has(i.kind)).sort((a, b) => a.t - b.t);
+}
+
+const calTime = (i) => fmtTime.format(new Date(i.t * 1000)) + (i.end ? " – " + fmtTime.format(new Date(i.end * 1000)) : "");
+
+function calRow(i) {
+  const k = kindOf(i.kind);
+  const done = i.kind === "assign" && i.ref.status === "submitted";
+  const u = until(i.t);
+  return `<div class="item clickable cal-row" data-ci="${calIndex.push(i) - 1}">
+    <div class="cal-ic" style="--k:${kindColor(i.kind)}">${ic(k.i)}</div>
+    <div class="body"><div class="title" dir="auto">${esc(i.title)}</div>
+      <div class="meta"><span dir="auto">${esc(calTime(i))}</span>${SEP}${esc(k.t)}${i.course ? SEP + `<span dir="auto">${esc(i.course)}</span>` : ""}${i.mine && i.ref.place ? SEP + esc(i.ref.place) : ""}</div></div>
+    ${done ? `<span class="pill green">${ic("check")}تم التسليم</span>` : i.t > Date.now() / 1000 && i.t - Date.now() / 1000 < 3 * 86400 ? `<span class="pill ${u.cls}">${u.text}</span>` : ""}
+  </div>`;
+}
+
+views.calendar = (v) => {
+  if (!calView) calView = H.classList.contains("mode-phone") ? "agenda" : "month";
+  if (!calMonth) { const n = new Date(); calMonth = new Date(n.getFullYear(), n.getMonth(), 1); }
+  if (!calSel) calSel = dayKey(new Date());
+  const draw = () => {
+    calIndex = [];
+    const now = new Date(), today = dayKey(now);
+    const counts = {};
+    const weekEnd = Date.now() / 1000 + 7 * 86400;
+    for (const i of calItems(Date.now() / 1000, weekEnd)) counts[i.kind] = (counts[i.kind] || 0) + 1;
+    const next = calItems(Date.now() / 1000 - 1800, Date.now() / 1000 + 120 * 86400).find((i) => !(i.kind === "assign" && i.ref.status === "submitted"));
+    const kinds = Object.keys(CAL_KINDS);
+    let body = "";
+    if (calView === "month") {
+      const first = calMonth, off = (first.getDay() + 1) % 7; // Saturday first
+      const gridStart = new Date(first.getFullYear(), first.getMonth(), 1 - off);
+      const gridEnd = new Date(gridStart.getFullYear(), gridStart.getMonth(), gridStart.getDate() + 42);
+      const items = calItems(gridStart.getTime() / 1000, gridEnd.getTime() / 1000 - 1);
+      const byDay = {};
+      for (const i of items) (byDay[dayKey(new Date(i.t * 1000))] ||= []).push(i);
+      let cells = "";
+      for (let n = 0; n < 42; n++) {
+        const d = new Date(gridStart.getFullYear(), gridStart.getMonth(), gridStart.getDate() + n);
+        const key = dayKey(d), list = byDay[key] || [];
+        cells += `<button class="cal-cell ${d.getMonth() !== first.getMonth() ? "out" : ""} ${key === today ? "today" : ""} ${key === calSel ? "sel" : ""}" data-day="${key}">
+          <span class="num">${d.getDate()}</span>
+          <span class="chips">${list.slice(0, 3).map((i) => `<span class="cal-chip" style="--k:${kindColor(i.kind)}"><i></i><span dir="auto">${esc(i.title)}</span></span>`).join("")}${list.length > 3 ? `<span class="more">+${list.length - 3}</span>` : ""}</span>
+          <span class="dots">${list.slice(0, 4).map((i) => `<i style="--k:${kindColor(i.kind)}"></i>`).join("")}</span>
+        </button>`;
+      }
+      const [y, m, dd] = calSel.split("-").map(Number);
+      const selD = new Date(y, m - 1, dd);
+      const dayList = (byDay[calSel] || calItems(selD.getTime() / 1000, selD.getTime() / 1000 + 86399));
+      body = `<div class="cal-layout">
+        <div class="card cal-month">
+          <div class="cal-nav"><button class="btn sq ghost" id="c-prev" title="الشهر السابق">${ic("prev")}</button>
+            <h2>${esc(fmtMonthY.format(first))}</h2>
+            <button class="btn sq ghost" id="c-next" title="الشهر التالي">${ic("next")}</button>
+            <span class="spacer"></span><button class="btn sm" id="c-today">اليوم</button></div>
+          <div class="cal-grid">${WEEKDAYS.map((w, n) => `<div class="wd"><span class="l">${w}</span><span class="s">${WD_SHORT[n]}</span></div>`).join("")}${cells}</div>
+        </div>
+        <div class="card cal-day">${cardHead("calendar", esc(fmtDayLong.format(selD)), `<button class="btn sm ghost" id="c-addday" title="إضافة موعد في هذا اليوم">${ic("plus")}</button>`)}
+          <div class="list">${dayList.map(calRow).join("") || empty("calendar", "لا مواعيد في هذا اليوم")}</div></div>
+      </div>`;
+    } else {
+      const from = startOfDay(now).getTime() / 1000, items = calItems(from, from + 90 * 86400);
+      const groups = [];
+      for (const i of items) {
+        const k = dayKey(new Date(i.t * 1000));
+        if (!groups.length || groups[groups.length - 1].k !== k) groups.push({ k, d: new Date(i.t * 1000), items: [] });
+        groups[groups.length - 1].items.push(i);
+      }
+      const tomorrow = dayKey(new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1));
+      body = `<div class="card">${groups.map((g) => `<div class="cal-agenda-day"><div class="cal-dh"><b>${g.k === today ? "اليوم" : g.k === tomorrow ? "غداً" : esc(fmtDayLong.format(g.d))}</b>${g.k === today || g.k === tomorrow ? `<span class="muted">${esc(fmtDayLong.format(g.d))}</span>` : ""}</div><div class="list">${g.items.map(calRow).join("")}</div></div>`).join("") || empty("calendar", "لا مواعيد خلال الأشهر الثلاثة القادمة")}</div>`;
+    }
+    v.innerHTML = head("التقويم", "كل مواعيدك في مكان واحد: الواجبات وتسليمها، أحداث المودل، ومحاضراتك وامتحاناتك",
+      `<div class="seg" id="c-view"><button data-v="month" class="${calView === "month" ? "on" : ""}">${ic("calendar")}شهري</button><button data-v="agenda" class="${calView === "agenda" ? "on" : ""}">${ic("tasks")}قائمة</button></div>
+       <button class="btn primary" id="c-add">${ic("plus")}إضافة موعد</button>`) + `
+      <div class="grid cal-stats">
+        <div class="card cal-next">${next ? `<div class="eyebrow">الموعد القادم</div><div class="row" style="margin-top:6px"><div class="cal-ic lg" style="--k:${kindColor(next.kind)}">${ic(kindOf(next.kind).i)}</div><div style="min-width:0"><b class="t" dir="auto">${esc(next.title)}</b><div class="muted small">${esc(fmtDayLong.format(new Date(next.t * 1000)))} · ${esc(calTime(next))}</div></div><span class="spacer"></span><span class="pill ${until(next.t).cls}">${until(next.t).text}</span></div>` : `<div class="eyebrow">الموعد القادم</div><div class="muted" style="margin-top:8px">لا مواعيد قادمة — أضف محاضراتك ليظهر جدولك هنا</div>`}</div>
+        <div class="card"><div class="eyebrow">هذا الأسبوع</div><div class="cal-counts">${["assign", "quiz", "lecture", "exam"].map((k) => `<span><b>${counts[k] || 0}</b>${esc(kindOf(k).t)}</span>`).join("")}</div></div>
+      </div>
+      <div class="cal-filters" id="c-filter">${kinds.map((k) => `<button class="${calOff.has(k) ? "" : "on"}" data-k="${k}" style="--k:${kindColor(k)}"><i></i>${esc(kindOf(k).t)}</button>`).join("")}</div>
+      ${body}`;
+  };
+  const rerender = () => draw();
+  v.onclick = async (e) => {
+    const b = e.target.closest("button, [data-ci]");
+    if (!b) return;
+    if (b.dataset.v) { calView = b.dataset.v; rerender(); }
+    else if (b.dataset.k) { calOff.has(b.dataset.k) ? calOff.delete(b.dataset.k) : calOff.add(b.dataset.k); try { localStorage.setItem("uh-cal-off", JSON.stringify([...calOff])); } catch (er) {} rerender(); }
+    else if (b.dataset.day) { calSel = b.dataset.day; const [y, m] = calSel.split("-").map(Number); if (m - 1 !== calMonth.getMonth()) calMonth = new Date(y, m - 1, 1); rerender(); if (H.classList.contains("mode-phone")) $(".cal-day")?.scrollIntoView({ behavior: "smooth", block: "start" }); }
+    else if (b.id === "c-prev" || b.id === "c-next") { calMonth = new Date(calMonth.getFullYear(), calMonth.getMonth() + (b.id === "c-next" ? 1 : -1), 1); rerender(); }
+    else if (b.id === "c-today") { const n = new Date(); calMonth = new Date(n.getFullYear(), n.getMonth(), 1); calSel = dayKey(n); rerender(); }
+    else if (b.id === "c-add") editMyEvent(null);
+    else if (b.id === "c-addday") { const [y, m, d] = calSel.split("-").map(Number); editMyEvent(null, new Date(y, m - 1, d, 10, 0)); }
+    else if (b.dataset.ci) showCalItem(calIndex[+b.dataset.ci]);
+  };
+  if (CAL) draw(); else v.innerHTML = empty("refresh", "جارٍ التحميل…");
+  loadCalendar().then(() => { if (current === "calendar") draw(); }).catch((e) => toast(e.message, "alert"));
+  views.calendar.redraw = () => { if (current === "calendar") loadCalendar().then(draw); };
+};
+
+const detail = (icon, label, value) => value ? `<div class="cal-dl"><span>${ic(icon)}${label}</span><div dir="auto">${value}</div></div>` : "";
+
+function showCalItem(i) {
+  if (!i) return;
+  const k = kindOf(i.kind), r = i.ref;
+  let rows = "", actions = "", desc = "";
+  if (i.kind === "assign") {
+    rows = detail("book", "المقرر", esc(r.course)) + detail("clock", "آخر موعد للتسليم", esc(dateTime(r.due)) + (r.due > Date.now() / 1000 ? ` <span class="pill ${until(r.due).cls}">${until(r.due).text}</span>` : "")) +
+      (r.cutoff && r.cutoff !== r.due ? detail("lock", "يُغلق التسليم نهائياً", esc(dateTime(r.cutoff))) : "") + detail("check-circle", "الحالة", statusPill(r));
+    desc = r.intro;
+    actions = (r.folder ? `<button class="btn ghost" data-reveal="${esc(r.folder + sep() + "حلّي")}">${ic("folder")}مجلد الحل</button>` : "") + (r.url ? `<button class="btn gold" data-url="${esc(r.url)}">${ic("external")}فتح في المودل</button>` : "");
+  } else if (!i.mine) {
+    const types = { course: "حدث المقرر", site: "حدث عام في الموقع", user: "حدث شخصي في المودل", group: "حدث المجموعة", category: "حدث القسم", open: "يفتح", close: "يُغلق" };
+    rows = detail("book", "المقرر", esc(r.course)) + detail("clock", "الوقت", esc(fmtDayLong.format(new Date(r.start * 1000))) + " · " + esc(calTime(i))) +
+      detail("info", "النوع", esc(types[r.type] || (r.module === "quiz" ? "اختبار" : "حدث")));
+    desc = r.desc;
+    actions = r.url ? `<button class="btn gold" data-url="${esc(r.url)}">${ic("external")}فتح في المودل</button>` : "";
+  } else {
+    rows = (r.title && r.course ? detail("book", "المقرر", esc(r.course)) : "") + detail("clock", "الوقت", esc(fmtDayLong.format(new Date(i.t * 1000))) + " · " + esc(calTime(i))) +
+      detail("refresh", "التكرار", r.repeat === "weekly" ? "أسبوعياً" + (r.until ? " حتى " + esc(dateOnly(r.until)) : "") : "مرة واحدة") +
+      detail("pin", "المكان", esc(r.place)) + detail("bell", "التذكير", r.remind ? remindTxt(r.remind) + " قبل الموعد" : "بدون تذكير");
+    desc = r.note;
+    actions = `<button class="btn ghost danger" id="ce-del">${ic("trash")}حذف</button><button class="btn" id="ce-edit">${ic("pencil")}تعديل</button>`;
+  }
+  modal(`<div class="row"><div class="cal-ic lg" style="--k:${kindColor(i.kind)}">${ic(k.i)}</div><div style="min-width:0"><div class="eyebrow">${esc(k.t)}</div><h2 style="font-size:19px" dir="auto">${esc(i.title)}</h2></div></div>
+    <div class="cal-details">${rows}</div>
+    ${desc ? `<div class="cal-desc" dir="auto">${esc(desc)}</div>` : ""}
+    <div class="row wrap" style="margin-top:16px"><span class="spacer"></span><button class="btn ghost" data-close>إغلاق</button>${actions}</div>`);
+  $("#ce-edit")?.addEventListener("click", () => editMyEvent(r));
+  $("#ce-del")?.addEventListener("click", () => deleteMyEvent(r, i.t));
+}
+
+const remindTxt = (m) => m >= 1440 ? (m === 1440 ? "يوم" : m / 1440 + " أيام") : m >= 60 ? (m === 60 ? "ساعة" : m / 60 + " ساعات") : m + " دقيقة";
+
+function deleteMyEvent(r, at) {
+  const run = async (only) => {
+    try { await api("/api/calendar/delete", { id: r.id, only }); closeModal(); toast("تم الحذف", "trash"); views.calendar.redraw?.(); }
+    catch (e) { toast(e.message, "alert"); }
+  };
+  if (r.repeat !== "weekly") {
+    modal(`<h2>${ic("trash")}حذف الموعد</h2><p class="muted" style="margin:12px 0" dir="auto">سيُحذف «${esc(r.title || r.course)}» من تقويمك.</p>
+      <div class="row"><span class="spacer"></span><button class="btn ghost" data-close>إلغاء</button><button class="btn danger" id="d-all">حذف</button></div>`);
+  } else {
+    modal(`<h2>${ic("trash")}حذف موعد متكرر</h2><p class="muted" style="margin:12px 0" dir="auto">«${esc(r.title || r.course)}» يتكرر كل أسبوع. ماذا تريد أن تحذف؟</p>
+      <div class="row wrap"><span class="spacer"></span><button class="btn ghost" data-close>إلغاء</button><button class="btn" id="d-one">هذا اليوم فقط</button><button class="btn danger" id="d-all">كل التكرارات</button></div>`);
+    $("#d-one").addEventListener("click", () => run(at));
+  }
+  $("#d-all").addEventListener("click", () => run(0));
+}
+
+function editMyEvent(r, at) {
+  const e = r || { kind: "lecture", minutes: 90, repeat: "none", remind: 15 };
+  const d = new Date((r ? r.start : 0) * 1000 || (at || (() => { const n = new Date(); n.setMinutes(0, 0, 0); n.setHours(n.getHours() + 1); return n; })()));
+  const dateV = `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`, timeV = `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+  const u = e.until ? new Date(e.until * 1000) : null;
+  const untilV = u ? `${u.getFullYear()}-${pad2(u.getMonth() + 1)}-${pad2(u.getDate())}` : "";
+  const courses = (S.courses || []).map((c) => c.name);
+  const durs = [[0, "بدون مدة"], [30, "30 دقيقة"], [45, "45 دقيقة"], [60, "ساعة"], [75, "ساعة وربع"], [90, "ساعة ونصف"], [120, "ساعتان"], [150, "ساعتان ونصف"], [180, "3 ساعات"]];
+  if (!durs.some(([m]) => m === e.minutes)) durs.push([e.minutes, e.minutes + " دقيقة"]);
+  const rems = [[0, "بدون تذكير"], [5, "قبل 5 دقائق"], [10, "قبل 10 دقائق"], [15, "قبل 15 دقيقة"], [30, "قبل 30 دقيقة"], [60, "قبل ساعة"], [120, "قبل ساعتين"], [1440, "قبل يوم"]];
+  if (!rems.some(([m]) => m === e.remind)) rems.push([e.remind, "قبل " + remindTxt(e.remind)]);
+  modal(`<h2>${ic(r ? "pencil" : "plus")}${r ? "تعديل الموعد" : "موعد جديد"}</h2>
+    <label class="f">النوع</label>
+    <div class="seg full" id="f-kind">${MY_KINDS.map((k) => `<button type="button" data-k="${k}" class="${e.kind === k ? "on" : ""}">${ic(CAL_KINDS[k].i)}${CAL_KINDS[k].t}</button>`).join("")}</div>
+    <label class="f" for="f-course">المقرر <span class="muted small">(اختياري)</span></label>
+    <input class="in" id="f-course" list="f-courses" dir="auto" value="${esc(e.course || "")}" placeholder="اختر مقرراً أو اكتب اسمه"><datalist id="f-courses">${courses.map((c) => `<option value="${esc(c)}">`).join("")}</datalist>
+    <label class="f" for="f-title">العنوان</label>
+    <input class="in" id="f-title" dir="auto" maxlength="120" value="${esc(e.title || "")}" placeholder="مثال: محاضرة هياكل البيانات">
+    <div class="cal-form2">
+      <div><label class="f" for="f-date">التاريخ</label><input class="in" type="date" id="f-date" value="${dateV}"></div>
+      <div><label class="f" for="f-time">الوقت</label><input class="in" type="time" id="f-time" value="${timeV}"></div>
+      <div><label class="f" for="f-min">المدة</label><select class="in" id="f-min">${durs.map(([m, t]) => `<option value="${m}" ${m === e.minutes ? "selected" : ""}>${t}</option>`).join("")}</select></div>
+      <div><label class="f" for="f-rem">التذكير</label><select class="in" id="f-rem">${rems.map(([m, t]) => `<option value="${m}" ${m === e.remind ? "selected" : ""}>${t}</option>`).join("")}</select></div>
+    </div>
+    <div style="margin-top:14px">${toggle("f-weekly", "يتكرر كل أسبوع", "مناسب للمحاضرات: نفس اليوم والوقت من كل أسبوع", e.repeat === "weekly")}</div>
+    <div id="f-untilwrap" class="${e.repeat === "weekly" ? "" : "hide"}"><label class="f" for="f-until">حتى تاريخ <span class="muted small">(نهاية الفصل — اختياري)</span></label><input class="in" type="date" id="f-until" value="${untilV}"></div>
+    <label class="f" for="f-place">المكان <span class="muted small">(اختياري)</span></label>
+    <input class="in" id="f-place" dir="auto" maxlength="120" value="${esc(e.place || "")}" placeholder="مثال: قاعة 204 أو رابط المحاضرة">
+    <label class="f" for="f-note">ملاحظات <span class="muted small">(اختياري)</span></label>
+    <textarea class="in" id="f-note" dir="auto" style="min-height:80px">${esc(e.note || "")}</textarea>
+    ${S.toasts ? "" : `<p class="muted small" style="margin-top:10px">${ic("info")}التذكير يحتاج تفعيل الإشعارات من الإعدادات.</p>`}
+    <div class="row" style="margin-top:16px"><span class="spacer"></span><button class="btn ghost" data-close>إلغاء</button><button class="btn primary" id="f-save">${ic("check")}حفظ</button></div>`);
+  let kind = e.kind;
+  $("#f-kind").addEventListener("click", (ev) => { const b = ev.target.closest("button"); if (!b) return; kind = b.dataset.k; $$("#f-kind button").forEach((x) => x.classList.toggle("on", x === b)); });
+  $("#f-weekly").addEventListener("change", (ev) => $("#f-untilwrap").classList.toggle("hide", !ev.target.checked));
+  $("#f-save").addEventListener("click", async () => {
+    const dv = $("#f-date").value, tv = $("#f-time").value || "00:00";
+    if (!dv) return toast("اختر التاريخ", "alert");
+    const [y, mo, da] = dv.split("-").map(Number), [hh, mm] = tv.split(":").map(Number);
+    const start = Math.floor(new Date(y, mo - 1, da, hh, mm).getTime() / 1000);
+    const weekly = $("#f-weekly").checked;
+    let untilTs = 0;
+    if (weekly && $("#f-until").value) { const [uy, um, ud] = $("#f-until").value.split("-").map(Number); untilTs = Math.floor(new Date(uy, um - 1, ud).getTime() / 1000); }
+    const body = { id: r?.id || "", title: $("#f-title").value, kind, course: $("#f-course").value, start, minutes: +$("#f-min").value, repeat: weekly ? "weekly" : "none", until: untilTs,
+      skip: r && r.repeat === "weekly" && weekly && r.start === start ? r.skip || [] : [], place: $("#f-place").value, note: $("#f-note").value, remind: +$("#f-rem").value };
+    try {
+      await api("/api/calendar/save", body);
+      closeModal(); toast(r ? "تم حفظ التعديل" : "أُضيف الموعد إلى التقويم", "calendar");
+      const nd = new Date(start * 1000); calSel = dayKey(nd); calMonth = new Date(nd.getFullYear(), nd.getMonth(), 1);
+      if (current === "calendar") views.calendar.redraw?.(); else go("calendar");
+    } catch (er) { toast(er.message, "alert"); }
+  });
+  setTimeout(() => $(r ? "#f-title" : "#f-course")?.focus(), 50);
+}
 
 views.notifications = () => head("الإشعارات", "إشعارات المودل تصل هنا تلقائياً") +
   `<div class="card"><div class="list">${(S.notifications || []).map(notifRow).join("") || empty("bell", "لا توجد إشعارات")}</div></div>`;
@@ -1320,6 +1579,7 @@ const TABS = ["home", "courses", "assignments", "images"];
 function markTabs() {
   const v = current === "course" ? "courses" : current;
   $$("#tabbar a").forEach((a) => a.classList.toggle("active", a.dataset.tab === v || (a.dataset.tab === "more" && !TABS.includes(v))));
+  $("#qb-cal")?.classList.toggle("on", v === "calendar");
 }
 $("#tabbar").addEventListener("click", (e) => {
   const a = e.target.closest("a[data-tab]");
@@ -1393,6 +1653,7 @@ function drawAccountPop() {
 $("#qb-notif").addEventListener("click", (e) => { e.stopPropagation(); openPop("notif", e.currentTarget); });
 $("#qb-account").addEventListener("click", (e) => { e.stopPropagation(); openPop("account", e.currentTarget); });
 $("#qb-settings").addEventListener("click", () => { closePop(); go("settings"); });
+$("#qb-cal").addEventListener("click", () => { closePop(); go("calendar"); });
 $("#qb-power").addEventListener("click", () => { closePop(); quitApp(); });
 $("#pop").addEventListener("click", (e) => {
   const g = e.target.closest("[data-pop-go]");

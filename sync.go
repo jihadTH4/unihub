@@ -90,6 +90,7 @@ type State struct {
 	LastError     string               `json:"lastError"`
 	FirstSyncDone bool                 `json:"firstSyncDone"`
 	Videos        map[string]*VideoRec `json:"videos"`
+	Calendar      []CalItem            `json:"calendar"`
 }
 
 type SyncStatus struct {
@@ -416,6 +417,11 @@ func doSync(c Config) error {
 		stMu.Lock()
 		st.Events = recs
 		stMu.Unlock()
+	}
+	if len(courseRecs) > 0 {
+		if err := syncCalendar(m, courseRecs); err != nil {
+			log.Printf("calendar: %v", err)
+		}
 	}
 
 	// notifications
