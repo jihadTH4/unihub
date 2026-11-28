@@ -79,18 +79,20 @@ type EventRec struct {
 }
 
 type State struct {
-	Files         map[string]*FileRec  `json:"files"`
-	Courses       []CourseRec          `json:"courses"`
-	Assignments   []AssignRec          `json:"assignments"`
-	Notifications []NotifRec           `json:"notifications"`
-	Events        []EventRec           `json:"events"`
-	SeenNotif     map[int]bool         `json:"seenNotif"`
-	Reminded      map[int]bool         `json:"reminded"`
-	LastSync      int64                `json:"lastSync"`
-	LastError     string               `json:"lastError"`
-	FirstSyncDone bool                 `json:"firstSyncDone"`
-	Videos        map[string]*VideoRec `json:"videos"`
-	Calendar      []CalItem            `json:"calendar"`
+	Files         map[string]*FileRec     `json:"files"`
+	Courses       []CourseRec             `json:"courses"`
+	Assignments   []AssignRec             `json:"assignments"`
+	Notifications []NotifRec              `json:"notifications"`
+	Events        []EventRec              `json:"events"`
+	SeenNotif     map[int]bool            `json:"seenNotif"`
+	Reminded      map[int]bool            `json:"reminded"`
+	LastSync      int64                   `json:"lastSync"`
+	LastError     string                  `json:"lastError"`
+	FirstSyncDone bool                    `json:"firstSyncDone"`
+	Videos        map[string]*VideoRec    `json:"videos"`
+	Calendar      []CalItem               `json:"calendar"`
+	DriveFolders  map[string]*DriveFolder `json:"driveFolders"`
+	PageScan      map[string]int64        `json:"pageScan"` // Moodle pages already searched for video links
 }
 
 type SyncStatus struct {
@@ -125,6 +127,12 @@ func loadState() {
 	}
 	if st.Videos == nil {
 		st.Videos = map[string]*VideoRec{}
+	}
+	if st.DriveFolders == nil {
+		st.DriveFolders = map[string]*DriveFolder{}
+	}
+	if st.PageScan == nil {
+		st.PageScan = map[string]int64{}
 	}
 }
 
@@ -349,7 +357,16 @@ func doSync(c Config) error {
 				case "page", "url", "label":
 					// videos placed inside a page, or a link to a video file on the Moodle site
 					for _, f := range mod.Contents {
-						if !videosOn || f.FileURL == "" || !m.sameSite(f.FileURL) {
+						if !videosOn || f.FileURL == "" {
+							continue
+						}
+						if !m.sameSite(f.FileURL) {
+							// a link to YouTube, Google Drive, Zoom… (vlinks.go)
+							addLink(cr.ID, cr.Name, html.UnescapeString(sec.Name), html.UnescapeString(mod.Name), f.FileURL, false)
+							continue
+						}
+						if mod.ModName == "page" && f.Type == "file" && strings.HasSuffix(strings.ToLower(f.FileName), ".html") {
+							vf.fromPage(sec, mod.Name, f)
 							continue
 						}
 						name := f.FileName

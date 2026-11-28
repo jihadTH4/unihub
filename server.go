@@ -362,8 +362,9 @@ func newServer(port int) http.Handler {
 	})
 
 	registerCalendarRoutes(mux)
+	registerVideoLinkRoutes(mux)
 	mux.HandleFunc("/api/videos", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, map[string]any{"mode": videoMode(getConfig()), "items": videoList(), "progress": getVideoProgress()})
+		writeJSON(w, map[string]any{"mode": videoMode(getConfig()), "items": videoList(), "folders": driveFolderList(), "progress": getVideoProgress(), "resolving": linksBusy.Load()})
 	})
 	mux.HandleFunc("/api/videos/get", func(w http.ResponseWriter, r *http.Request) {
 		var req struct {

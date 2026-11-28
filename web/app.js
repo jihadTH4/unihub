@@ -495,66 +495,146 @@ function etaTxt(p) {
   return s < 60 ? "أقل من دقيقة" : s < 3600 ? `${Math.ceil(s / 60)} دقيقة متبقية` : `${(s / 3600).toFixed(1)} ساعة متبقية`;
 }
 async function loadVideos() { VID = await api("/api/videos"); return VID; }
+const srcName = { gdrive: "Google Drive", youtube: "يوتيوب", vimeo: "Vimeo", zoom: "تسجيل Zoom", stream: "Microsoft Stream", web: "رابط مباشر" };
+const srcIc = (s) => (s === "gdrive" ? "folder" : s === "zoom" || s === "stream" ? "video" : "play");
+
+function addVideoLink() {
+  const courses = S.courses || [];
+  modal(`<h2>${ic("link")}إضافة رابط فيديو أو مجلد</h2>
+    <p class="muted small" style="margin-top:6px">الصق رابط فيديو يوتيوب، أو ملف أو مجلد Google Drive، أو Vimeo أو Zoom أو Microsoft Stream، أو رابطاً مباشراً لملف فيديو. مجلدات Drive العامة يقرأها البرنامج وينزّل ما فيها، ويعيد فحصها مع كل مزامنة.</p>
+    <label class="f" for="l-url">الرابط</label>
+    <input class="in" id="l-url" dir="ltr" placeholder="https://drive.google.com/drive/folders/…" autocomplete="off" spellcheck="false">
+    <label class="f" for="l-course">المادة</label>
+    <select class="in" id="l-course">${courses.map((c) => `<option value="${c.id}">${esc(c.name)}</option>`).join("")}<option value="0">بدون مادة (روابط عامة)</option></select>
+    <label class="f" for="l-title">العنوان <span class="muted small">(اختياري)</span></label>
+    <input class="in" id="l-title" dir="auto" maxlength="200" placeholder="مثال: تسجيلات محاضرات الفصل">
+    <div class="row" style="margin-top:16px"><span class="spacer"></span><button class="btn ghost" data-close>إلغاء</button><button class="btn primary" id="l-save">${ic("plus")}إضافة</button></div>`);
+  setTimeout(() => $("#l-url")?.focus(), 50);
+  $("#l-url").addEventListener("keydown", (e) => { if (e.key === "Enter") $("#l-save").click(); });
+  $("#l-save").addEventListener("click", async () => {
+    const url = $("#l-url").value.trim();
+    if (!/^https?:\/\//i.test(url)) return toast("الصق رابطاً يبدأ بـ https://", "alert");
+    try {
+      const r = await api("/api/videos/addlink", { url, courseId: +$("#l-course").value, title: $("#l-title").value });
+      closeModal();
+      toast(r.dup ? "هذا الرابط مضاف من قبل" : r.folder ? "أُضيف المجلد، جارٍ قراءة ملفاته…" : "أُضيف الرابط", r.dup ? "info" : "check", 4500);
+      if (current === "videos") { vidFilter = "all"; render(true); } else go("videos");
+    } catch (e) { toast(e.message, "alert", 7000); }
+  });
+}
 
 views.videos = (v) => {
   clearInterval(vidTimer);
   if (!VID) v.innerHTML = empty("refresh", "جارٍ التحميل…");
   const draw = () => {
-    const items = VID.items || [], p = VID.progress || {};
+    const items = VID.items || [], p = VID.progress || {}, folders = VID.folders || [];
+    const visible = items.filter((i) => i.status !== "hidden");
     const waiting = items.filter((i) => i.status === "new" || i.status === "error").length;
     const done = items.filter((i) => i.status === "done");
+    const links = visible.filter((i) => i.status === "link");
     const total = done.reduce((s, i) => s + (i.size || 0), 0);
-    const shown = items.filter((i) => vidFilter === "all" ? i.status !== "hidden" : vidFilter === "todo" ? !["done", "hidden"].includes(i.status) : vidFilter === "done" ? i.status === "done" : i.status === "hidden");
+    const shown = items.filter((i) => vidFilter === "all" ? i.status !== "hidden" : vidFilter === "todo" ? !["done", "hidden", "link"].includes(i.status)
+      : vidFilter === "done" ? i.status === "done" : vidFilter === "links" ? i.status === "link" : i.status === "hidden");
     const groups = {};
     for (const it of shown) (groups[it.course] = groups[it.course] || []).push(it);
+    if (vidFilter === "all") for (const f of folders) groups[f.course] = groups[f.course] || [];
     const row = (it) => {
       const p = VID.progress || {}; // read fresh: the active row is redrawn every second
-      const [cls, icn, txt] = vidStatus[it.status] || vidStatus.new;
+      const [cls, icn, txt] = it.status === "link" ? ["violet", srcIc(it.source), srcName[it.source] || "رابط"] : vidStatus[it.status] || vidStatus.new;
       const live = p.running && p.key === it.key;
       const pct = live && p.total ? Math.min(100, Math.round((p.done / p.total) * 100)) : 0;
       const ext = "." + (it.name.split(".").pop() || "mp4");
-      return `<div class="item vid-row ${it.status === "done" ? "clickable" : ""}" data-key="${esc(it.key)}" ${it.status === "done" ? `data-open="${esc(it.localPath)}"` : ""}>
-        <div class="vid-ic ${it.status === "done" ? "ok" : ""}">${ic(it.status === "done" ? "play" : /\.(mp3|m4a|aac|wav|ogg|oga|opus)$/i.test(ext) ? "bell" : "video")}</div>
-        <div class="body"><div class="title" dir="auto">${esc(it.name)}</div>
-          <div class="meta"><span class="pill ${cls}">${ic(icn)}${live ? pct + "%" : txt}</span>${it.section ? esc(it.section) + SEP : ""}${it.size ? `<span dir="ltr">${esc(size(it.size))}</span>` : ""}${it.updated ? SEP + "نسخة محدثة" : ""}</div>
+      const yt = it.source === "youtube" && it.key.startsWith("yt:") ? it.key.slice(3) : "";
+      const icon = it.status === "done" ? (it.doc ? "file" : "play") : it.doc ? "file" : /\.(mp3|m4a|aac|wav|ogg|oga|opus)$/i.test(ext) ? "bell" : it.status === "link" ? srcIc(it.source) : "video";
+      const watch = it.status === "link" || (it.link && it.status !== "done" && it.source);
+      return `<div class="item vid-row ${it.status === "done" ? "clickable" : ""} ${it.watched ? "watched" : ""}" data-key="${esc(it.key)}" ${it.status === "done" ? `data-open="${esc(it.localPath)}"` : ""}>
+        ${yt ? `<div class="vid-thumb" data-vwatch="${esc(it.key)}" title="مشاهدة على يوتيوب"><img loading="lazy" alt="" src="https://i.ytimg.com/vi/${esc(yt)}/mqdefault.jpg" onerror="this.remove()">${ic("play")}</div>`
+          : `<div class="vid-ic ${it.status === "done" ? "ok" : it.status === "link" ? "link" : ""}">${ic(icon)}</div>`}
+        <div class="body"><div class="title" dir="auto">${esc(it.name || "بدون عنوان")}</div>
+          <div class="meta"><span class="pill ${cls}">${ic(icn)}${live ? pct + "%" : txt}</span>${it.watched ? `<span class="pill green">${ic("check")}شاهدته</span>` : ""}${it.source && it.status !== "link" ? esc(srcName[it.source] || "") + SEP : ""}${it.section && !it.folderId ? esc(it.section) + SEP : ""}${it.folder ? `<span dir="auto">${esc(it.folder)}</span>` + SEP : ""}${it.size ? `<span dir="ltr">${esc(size(it.size))}</span>` : ""}${it.updated ? SEP + "نسخة محدثة" : ""}</div>
           ${live ? `<div class="progress"><i style="width:${pct}%"></i></div><div class="meta" style="margin-top:4px">${p.done ? `<span dir="ltr">${esc(size(p.done))}</span>${p.total ? ` من <span dir="ltr">${esc(size(p.total))}</span>` : ""}` : "جارٍ البدء…"}${p.speed ? SEP + `<span dir="ltr">${esc(speedTxt(p.speed))}</span>` : ""}${etaTxt(p) ? SEP + etaTxt(p) : ""}</div>` : ""}
-          ${it.status === "error" && it.error ? `<div class="snip">${esc(it.error)}</div>` : ""}</div>
+          ${it.error && (it.status === "error" || it.status === "link") ? `<div class="snip">${esc(it.error)}</div>` : ""}</div>
         <div class="actions">
           ${it.status === "done" ? `<button class="btn sm ghost" data-reveal="${esc(it.localPath)}" title="إظهار في المجلد">${ic("folder")}</button>` : ""}
+          ${watch ? `<button class="btn sm ${it.status === "link" ? "" : "ghost"}" data-vwatch="${esc(it.key)}" title="فتح في المتصفح">${ic("external")}${it.status === "link" ? "مشاهدة" : ""}</button>` : ""}
+          ${it.status === "link" ? `<button class="btn sm ghost" data-vseen="${esc(it.key)}" data-on="${it.watched ? 0 : 1}" title="${it.watched ? "إلغاء علامة «شاهدته»" : "علّمه «شاهدته»"}">${ic(it.watched ? "eye-off" : "check")}</button>` : ""}
           ${["new", "error", "missing"].includes(it.status) ? `<button class="btn sm" data-vget="${esc(it.key)}">${ic("download")}تنزيل</button>` : ""}
-          ${it.status === "new" || it.status === "error" ? `<button class="btn sm ghost" data-vhide="${esc(it.key)}" title="تجاهل هذا الفيديو">${ic("eye-off")}</button>` : ""}
+          ${["new", "error", "link"].includes(it.status) ? `<button class="btn sm ghost" data-vhide="${esc(it.key)}" title="تجاهل">${ic("eye-off")}</button>` : ""}
+          ${it.manual && !it.folderId && it.status !== "done" ? `<button class="btn sm ghost danger" data-vrm="${esc(it.key)}" title="إزالة الرابط">${ic("trash")}</button>` : ""}
           ${it.status === "hidden" ? `<button class="btn sm ghost" data-vshow="${esc(it.key)}">إظهار</button>` : ""}
         </div></div>`;
     };
     drawRow = row;
+    const courseBody = (course, list) => {
+      const loose = list.filter((i) => !i.folderId);
+      const fs = folders.filter((f) => f.course === course);
+      let html = loose.length ? `<div class="list">${loose.map(row).join("")}</div>` : "";
+      for (const f of fs) {
+        const inside = list.filter((i) => i.folderId === f.id);
+        if (!inside.length && vidFilter !== "all") continue;
+        const get = inside.filter((i) => i.status === "new" || i.status === "error").map((i) => i.key);
+        html += `<div class="vid-folder">
+          <div class="vf-head"><div class="vid-ic drive">${ic("folder")}</div>
+            <div class="body"><b dir="auto">${esc(f.name || "مجلد Google Drive")}</b>
+              <div class="meta">${f.error ? `<span class="pill amber">${ic("alert")}${esc(f.error)}</span>` : f.checked ? `${f.files} ملف${SEP}آخر فحص ${esc(ago(f.checked))}` : "جارٍ قراءة المجلد…"}${f.manual ? SEP + "أضفته أنت" : ""}</div></div>
+            <div class="actions">${get.length ? `<button class="btn sm" data-vgetall="${esc(get.join(","))}">${ic("download")}تنزيل (${get.length})</button>` : ""}
+              <button class="btn sm ghost" data-url="${esc(f.link)}" title="فتح المجلد في المتصفح">${ic("external")}</button>
+              ${f.manual ? `<button class="btn sm ghost danger" data-vrm="gdf:${esc(f.id)}" title="إزالة المجلد">${ic("trash")}</button>` : ""}</div></div>
+          ${inside.length ? `<div class="list">${inside.map(row).join("")}</div>` : ""}</div>`;
+      }
+      return html;
+    };
     const mode = VID.mode;
-    v.innerHTML = head("الفيديوهات", "فيديوهات المحاضرات والتسجيلات الصوتية من المودل، تُحفظ في مجلد «فيديوهات المحاضرات» داخل كل مادة",
-      p.running || items.some((i) => i.status === "queued")
+    v.innerHTML = head("الفيديوهات", "فيديوهات المحاضرات من المودل، ومن روابط يوتيوب وGoogle Drive وZoom التي يضعها الدكتور",
+      `<button class="btn" id="v-add">${ic("plus")}إضافة رابط</button>` + (p.running || items.some((i) => i.status === "queued")
         ? `<button class="btn" id="v-stop">${ic("stop")}إيقاف التنزيل</button>`
-        : waiting ? `<button class="btn primary" id="v-all">${ic("download")}تنزيل الكل (${waiting})</button>` : "") + `
+        : waiting ? `<button class="btn primary" id="v-all">${ic("download")}تنزيل الكل (${waiting})</button>` : "")) + `
     <div class="stats vid-stats">
-      <div class="stat"><div class="ic">${ic("video", "lg")}</div><div><b>${items.filter((i) => i.status !== "hidden").length}</b><span>فيديو في موادك</span></div></div>
+      <div class="stat"><div class="ic">${ic("video", "lg")}</div><div><b>${visible.length}</b><span>فيديو وملف في موادك</span></div></div>
       <div class="stat"><div class="ic green">${ic("check", "lg")}</div><div><b>${done.length}</b><span>على جهازك${total ? ` · <span dir="ltr">${esc(size(total))}</span>` : ""}</span></div></div>
+      <div class="stat"><div class="ic violet">${ic("play", "lg")}</div><div><b>${links.filter((i) => !i.watched).length}</b><span>للمشاهدة أونلاين لم تشاهدها</span></div></div>
       <div class="stat"><div class="ic blue">${ic("download", "lg")}</div><div><b>${waiting}</b><span>لم يُنزّل بعد</span></div></div>
     </div>
     <div class="card vid-mode">
-      <div><b>طريقة الجلب</b><p class="hint" style="margin:2px 0 0">${mode === "auto" ? "كل فيديو جديد ينزل تلقائياً بعد المحاضرات والملفات" : mode === "manual" ? "يظهر الفيديو الجديد هنا، وتنزّله أنت عند الحاجة" : "لا يبحث البرنامج عن الفيديوهات"}</p></div>
+      <div><b>طريقة الجلب</b><p class="hint" style="margin:2px 0 0">${mode === "auto" ? "كل فيديو جديد (من المودل أو Google Drive) ينزل تلقائياً بعد المحاضرات والملفات" : mode === "manual" ? "يظهر الفيديو الجديد هنا، وتنزّله أنت عند الحاجة" : "لا يبحث البرنامج عن الفيديوهات"}</p></div>
       <div class="seg" id="v-mode">${Object.entries(vidModes).map(([k, t]) => `<button data-m="${k}" class="${mode === k ? "on" : ""}">${t}</button>`).join("")}</div>
     </div>
-    <div class="row wrap" style="margin:18px 0 14px"><div class="seg" id="v-filter">${[["all", "الكل"], ["todo", "غير منزّلة"], ["done", "على جهازي"], ["hidden", "متجاهلة"]].map(([k, t]) => `<button data-f="${k}" class="${vidFilter === k ? "on" : ""}">${t}</button>`).join("")}</div></div>
-    ${Object.entries(groups).map(([course, list]) => `<div class="card" style="margin-bottom:16px">${cardHead("book", esc(course), `<span class="pill gray">${list.length}</span>`)}<div class="list">${list.map(row).join("")}</div></div>`).join("")
-      || `<div class="card">${empty("video", mode === "off" ? "جلب الفيديوهات متوقف. اختر «تلقائي» أو «يدوي»" : items.length ? "لا شيء هنا" : "لم يُعثر على فيديوهات بعد. ستظهر هنا بعد المزامنة القادمة")}</div>`}`;
-    $("#v-all")?.addEventListener("click", async () => { await api("/api/videos/get", {}); toast("بدأ تنزيل الفيديوهات", "download"); tick(); });
+    <div class="row wrap" style="margin:18px 0 14px"><div class="seg" id="v-filter">${[["all", "الكل"], ["todo", "غير منزّلة"], ["done", "على جهازي"], ["links", "للمشاهدة أونلاين"], ["hidden", "متجاهلة"]].map(([k, t]) => `<button data-f="${k}" class="${vidFilter === k ? "on" : ""}">${t}</button>`).join("")}</div>
+      ${VID.resolving ? `<span class="muted small">${ic("refresh")}جارٍ قراءة الروابط…</span>` : folders.length ? `<button class="btn sm ghost" id="v-recheck">${ic("refresh")}فحص مجلدات Drive الآن</button>` : ""}</div>
+    ${Object.entries(groups).map(([course, list]) => { const b = courseBody(course, list); return b ? `<div class="card" style="margin-bottom:16px">${cardHead("book", esc(course), `<span class="pill gray">${list.length}</span>`)}${b}</div>` : ""; }).join("")
+      || `<div class="card">${empty("video", mode === "off" ? "جلب الفيديوهات متوقف. اختر «تلقائي» أو «يدوي»" : items.length ? "لا شيء هنا" : "لم يُعثر على فيديوهات بعد")}
+        ${mode !== "off" && !items.length ? `<p class="hint" style="text-align:center;max-width:520px;margin:0 auto 6px">يبحث البرنامج في كل مادة عن ملفات الفيديو وروابط يوتيوب وGoogle Drive وZoom. إذا كان الدكتور يرسل الروابط في مجموعة واتساب أو تيليجرام، أضفها بزر «إضافة رابط».</p>` : ""}</div>`}`;
+    $("#v-add").addEventListener("click", addVideoLink);
+    $("#v-all")?.addEventListener("click", async () => { await api("/api/videos/get", {}); toast("بدأ التنزيل", "download"); tick(); });
     $("#v-stop")?.addEventListener("click", async () => { await api("/api/videos/stop", {}); toast("أُوقف التنزيل. سيُستكمل من حيث توقف عند البدء من جديد", "stop", 5000); tick(); });
+    $("#v-recheck")?.addEventListener("click", async () => { await api("/api/videos/refresh", {}); toast("جارٍ فحص المجلدات", "refresh"); setTimeout(tick, 400); });
     $$("#v-mode button").forEach((b) => b.addEventListener("click", async () => {
       await api("/api/settings", { videos: b.dataset.m });
       if (b.dataset.m !== "off") api("/api/sync", {}).catch(() => {});
       await refresh(); tick();
     }));
     $$("#v-filter button").forEach((b) => b.addEventListener("click", () => { vidFilter = b.dataset.f; draw(); }));
-    $$("[data-vget]", v).forEach((b) => b.addEventListener("click", async (e) => { e.stopPropagation(); await api("/api/videos/get", { keys: [b.dataset.vget] }); tick(); }));
-    $$("[data-vhide]", v).forEach((b) => b.addEventListener("click", async (e) => { e.stopPropagation(); await api("/api/videos/hide", { keys: [b.dataset.vhide], hide: true }); tick(); }));
-    $$("[data-vshow]", v).forEach((b) => b.addEventListener("click", async (e) => { e.stopPropagation(); await api("/api/videos/hide", { keys: [b.dataset.vshow], hide: false }); tick(); }));
+  };
+  // one click handler for the rows (they are redrawn every second while downloading)
+  v.onclick = async (e) => {
+    const b = e.target.closest("[data-vget],[data-vgetall],[data-vhide],[data-vshow],[data-vwatch],[data-vseen],[data-vrm]");
+    if (!b) return;
+    e.stopPropagation();
+    const d = b.dataset;
+    try {
+      if (d.vget) await api("/api/videos/get", { keys: [d.vget] });
+      else if (d.vgetall) { await api("/api/videos/get", { keys: d.vgetall.split(",") }); toast("بدأ تنزيل ملفات المجلد", "download"); }
+      else if (d.vhide) await api("/api/videos/hide", { keys: [d.vhide], hide: true });
+      else if (d.vshow) await api("/api/videos/hide", { keys: [d.vshow], hide: false });
+      else if (d.vseen) await api("/api/videos/watched", { keys: [d.vseen], on: d.on === "1" });
+      else if (d.vwatch) {
+        const it = VID.items.find((i) => i.key === d.vwatch);
+        if (it?.link) { openUrl(it.link); if (it.status === "link" && !it.watched) api("/api/videos/watched", { keys: [it.key], on: true }); }
+      } else if (d.vrm) {
+        await api("/api/videos/removelink", { key: d.vrm }); toast("أُزيل الرابط", "trash");
+      }
+    } catch (er) { toast(er.message, "alert"); }
+    tick();
   };
   // a full redraw only when the list changes; while downloading, just the active row
   let sig = "", drawRow = null;

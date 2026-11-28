@@ -52,7 +52,20 @@ type VideoRec struct {
 	Error        string `json:"error,omitempty"`
 	Tries        int    `json:"tries,omitempty"`
 	Updated      bool   `json:"updated,omitempty"` // the teacher replaced a video we already had
+	// links (vlinks.go): "" = a file on the Moodle site
+	Source   string `json:"source,omitempty"`   // gdrive | youtube | vimeo | zoom | stream | web
+	Link     string `json:"link,omitempty"`     // page opened in the browser
+	FolderID string `json:"folderId,omitempty"` // Google Drive folder it came from
+	Folder   string `json:"folder,omitempty"`   // subfolder path inside that Drive folder
+	Doc      bool   `json:"doc,omitempty"`      // a document (not a video) from a Drive folder
+	Watched  bool   `json:"watched,omitempty"`
+	Manual   bool   `json:"manual,omitempty"` // added by hand
+	Resolved bool   `json:"resolved,omitempty"`
+	Shortcut bool   `json:"shortcut,omitempty"` // Internet shortcut written to the course folder
+	Prev     string `json:"prev,omitempty"`     // status before it was hidden
 }
+
+var resolveMu sync.Mutex
 
 // videoMode: auto | manual | off. Phones default to manual (data plans, storage).
 func videoMode(c Config) string {
@@ -74,10 +87,11 @@ type videoFinder struct {
 	cr CourseRec
 }
 
-// fromHTML picks video links out of course text (labels, intros, section summaries).
-// Only files on the Moodle site itself are taken, so the token never leaves it.
+// fromHTML picks video links out of course text (labels, intros, section summaries, pages).
+// Files on the Moodle site itself are downloaded with the token; links to other sites
+// (YouTube, Google Drive…) are handled by addLink and never get the token.
 func (v videoFinder) fromHTML(sec Section, title, h string) {
-	if h == "" || !strings.Contains(h, "pluginfile.php") {
+	if h == "" || !strings.Contains(h, "http") {
 		return
 	}
 	for _, raw := range mediaLinkRe.FindAllString(h, -1) {
@@ -92,6 +106,44 @@ func (v videoFinder) fromHTML(sec Section, title, h string) {
 		name, _ := url.PathUnescape(path.Base(pu.Path))
 		v.add(sec, title, name, u, 0, 0)
 	}
+	ls := linksInHTML(h)
+	for _, l := range ls {
+		if v.m.sameSite(l[0]) {
+			continue
+		}
+		t := l[1]
+		if t == "" && len(ls) == 1 {
+			t = html.UnescapeString(title) // the activity's name describes its only link
+		}
+		addLink(v.cr.ID, v.cr.Name, html.UnescapeString(sec.Name), t, l[0], false)
+	}
+}
+
+// fromPage reads a Moodle page (only when it changed) and looks for videos inside it.
+func (v videoFinder) fromPage(sec Section, title string, f ContentFile) {
+	key := fileKey(f.FileURL)
+	stMu.RLock()
+	seen, ok := st.PageScan[key]
+	stMu.RUnlock()
+	if ok && seen == f.TimeModified && f.TimeModified != 0 {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	req, _ := http.NewRequestWithContext(ctx, "GET", v.m.authURL(f.FileURL), nil)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != 200 {
+		return
+	}
+	b, _ := io.ReadAll(io.LimitReader(resp.Body, 3<<20))
+	v.fromHTML(sec, title, string(b))
+	stMu.Lock()
+	st.PageScan[key] = f.TimeModified
+	stMu.Unlock()
 }
 
 func (v videoFinder) add(sec Section, title, fileName, fileURL string, size, tmod int64) {
@@ -168,7 +220,13 @@ func queueVideos(keys []string, retry bool) int {
 		if len(keys) > 0 && !want[r.Key] {
 			continue
 		}
-		ok := r.Status == "new" || (r.Status == "error" && (retry || r.Tries < 3)) || (len(keys) > 0 && r.Status == "hidden")
+		ok := r.Status == "new" || (r.Status == "error" && (retry || r.Tries < 3)) || (len(keys) > 0 && r.Status == "hidden" && r.Prev != "link")
+		if len(keys) > 0 && r.Status == "done" {
+			if _, err := os.Stat(r.LocalPath); err != nil {
+				ok = true // «تنزيل» on a video the user moved or deleted: download it again
+				r.LocalPath = ""
+			}
+		}
 		if ok {
 			r.Status, r.Error = "queued", ""
 			n++
@@ -211,10 +269,14 @@ func setVideosHidden(keys []string, hide bool) {
 		if !want[r.Key] {
 			continue
 		}
-		if hide && r.Status != "done" && r.Status != "downloading" {
-			r.Status = "hidden"
+		if hide && r.Status != "done" && r.Status != "downloading" && r.Status != "hidden" {
+			r.Prev, r.Status = r.Status, "hidden"
 		} else if !hide && r.Status == "hidden" {
 			r.Status = "new"
+			if r.Prev == "link" {
+				r.Status = "link"
+			}
+			r.Prev = ""
 		}
 	}
 	stMu.Unlock()
@@ -223,6 +285,11 @@ func setVideosHidden(keys []string, hide bool) {
 
 // afterSyncVideos runs at the end of each sync.
 func afterSyncVideos(c Config) {
+	if videoMode(c) == "off" {
+		return
+	}
+	applyManualLinks(c)
+	resolveLinks()
 	if videoMode(c) == "auto" {
 		queueVideos(nil, false)
 	}
@@ -294,7 +361,7 @@ func videoWorker() {
 				if len(got) > 3 {
 					body += fmt.Sprintf("\nو %d غيرها", len(got)-3)
 				}
-				notify(fmt.Sprintf("تم تنزيل %d من فيديوهات المحاضرات", len(got)), body)
+				notify(fmt.Sprintf("تم تنزيل %d من المحاضرات والفيديوهات", len(got)), body)
 			}
 		}
 	}
@@ -302,12 +369,29 @@ func videoWorker() {
 
 func downloadVideo(r *VideoRec) error {
 	c := getConfig()
-	if c.Token == "" {
-		return errors.New("لم يتم ربط حساب المودل")
-	}
 	m := NewMoodle(c.MoodleURL, c.Token)
-	if !m.sameSite(r.URL) {
-		return errors.New("الرابط ليس على موقع المودل")
+	switch r.Source {
+	case "":
+		if c.Token == "" {
+			return errors.New("لم يتم ربط حساب المودل")
+		}
+		if !m.sameSite(r.URL) {
+			return errors.New("الرابط ليس على موقع المودل")
+		}
+	case SrcDrive, SrcWeb:
+	default:
+		return errors.New("هذا الفيديو يُشاهد من المتصفح فقط")
+	}
+	if r.Source == SrcDrive && (r.Name == "" || !r.Resolved && r.FolderID == "") {
+		id, rk := driveIDRK(r)
+		if name, size, err := driveFileInfo(id, rk); err == nil && name != "" {
+			r.Name, r.Size = sanitizeName(name), size
+		} else if err != nil {
+			if errors.Is(err, errDrivePrivate) {
+				return errors.New("الملف غير مشارك للعموم، افتحه من المتصفح")
+			}
+			return err
+		}
 	}
 	folder := ""
 	stMu.RLock()
@@ -324,7 +408,29 @@ func downloadVideo(r *VideoRec) error {
 	if t == 0 {
 		t = r.Found
 	}
-	dest := filepath.Join(folder, CatVideos, datePrefix(t)+r.Name)
+	dir := filepath.Join(folder, CatVideos)
+	if r.Doc {
+		dir = filepath.Join(folder, CatLectures)
+	}
+	if r.FolderID != "" {
+		// keep the teacher's Drive folder layout: <course>/<videos or lectures>/<Drive folder>/<subfolders>
+		stMu.RLock()
+		fname := ""
+		if f := st.DriveFolders[r.FolderID]; f != nil {
+			fname = f.Name
+		}
+		stMu.RUnlock()
+		if fname == "" {
+			fname = "Google Drive"
+		}
+		dir = filepath.Join(dir, sanitizeName(fname))
+		for _, p := range strings.Split(r.Folder, "/") {
+			if p != "" {
+				dir = filepath.Join(dir, sanitizeName(p))
+			}
+		}
+	}
+	dest := filepath.Join(dir, datePrefix(t)+r.Name)
 	if r.Updated {
 		ext := filepath.Ext(dest)
 		dest = strings.TrimSuffix(dest, ext) + " (نسخة محدثة " + time.Unix(t, 0).Format("2006-01-02") + ")" + ext
@@ -351,11 +457,29 @@ func downloadVideo(r *VideoRec) error {
 	if fi, err := os.Stat(part); err == nil {
 		have = fi.Size()
 	}
-	req, _ := http.NewRequestWithContext(ctx, "GET", m.authURL(r.URL), nil)
-	if have > 0 {
-		req.Header.Set("Range", fmt.Sprintf("bytes=%d-", have))
+	var resp *http.Response
+	var err error
+	switch r.Source {
+	case SrcDrive:
+		id, rk := driveIDRK(r)
+		resp, _, err = driveOpen(ctx, id, rk, have, "")
+		if errors.Is(err, errDrivePrivate) {
+			return errors.New("الملف غير مشارك للعموم، افتحه من المتصفح")
+		}
+	default:
+		u := r.URL
+		if r.Source == "" {
+			u = m.authURL(r.URL) // the token only ever goes to the Moodle site
+		}
+		req, _ := http.NewRequestWithContext(ctx, "GET", u, nil)
+		if r.Source != "" {
+			req.Header.Set("User-Agent", uaBrowser)
+		}
+		if have > 0 {
+			req.Header.Set("Range", fmt.Sprintf("bytes=%d-", have))
+		}
+		resp, err = (&http.Client{}).Do(req)
 	}
-	resp, err := (&http.Client{}).Do(req)
 	if err != nil {
 		if ctx.Err() != nil && vidStopped.Load() {
 			return context.Canceled
@@ -376,6 +500,9 @@ func downloadVideo(r *VideoRec) error {
 		return errors.New("تعذر استكمال التنزيل، سيبدأ من جديد في المحاولة القادمة")
 	default:
 		return fmt.Errorf("HTTP %d", resp.StatusCode)
+	}
+	if r.Source != "" && strings.HasPrefix(resp.Header.Get("Content-Type"), "text/html") {
+		return errors.New("الموقع أرسل صفحة بدل الملف، افتحه من المتصفح")
 	}
 	if strings.Contains(resp.Header.Get("Content-Type"), "application/json") {
 		b, _ := io.ReadAll(io.LimitReader(resp.Body, 4000))
@@ -450,11 +577,16 @@ func downloadVideo(r *VideoRec) error {
 	stMu.Lock()
 	if x := st.Videos[r.Key]; x != nil {
 		x.Status, x.LocalPath, x.Error, x.Updated = "done", dest, "", false
+		x.Name = r.Name
 		if x.Size == 0 {
 			x.Size = done
 		}
 	}
-	st.Files[r.Key] = &FileRec{Key: r.Key, LocalPath: dest, CourseID: r.CourseID, Course: r.Course, Category: CatVideos,
+	cat := CatVideos
+	if r.Doc {
+		cat = CatLectures
+	}
+	st.Files[r.Key] = &FileRec{Key: r.Key, LocalPath: dest, CourseID: r.CourseID, Course: r.Course, Category: cat,
 		Name: filepath.Base(dest), Section: r.Section, TimeModified: r.TimeModified, Size: done, Downloaded: time.Now().Unix()}
 	stMu.Unlock()
 	return nil
@@ -466,6 +598,10 @@ func videoCounts() (waiting, active int) {
 	defer stMu.RUnlock()
 	for _, r := range st.Videos {
 		switch r.Status {
+		case "link":
+			if !r.Watched && time.Since(time.Unix(r.Found, 0)) < 14*24*time.Hour {
+				waiting++
+			}
 		case "new", "error":
 			waiting++
 		case "queued", "downloading":
