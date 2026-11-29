@@ -23,6 +23,7 @@ type Config struct {
 	Repo          string      `json:"repo"`    // GitHub owner/name used for updates and feedback
 	GHToken       string      `json:"ghToken"` // GitHub token for sending feedback (encrypted on disk)
 	GHLogin       string      `json:"ghLogin"`
+	GHManage      bool        `json:"ghManage,omitempty"` // owner/collaborator of the notes repository: sees everyone's notes
 	AutoUpdate    bool        `json:"autoUpdate"`
 	Theme         string      `json:"theme"` // auto | light | dark
 	Links         []Link      `json:"links"` // the user's own university links (portal, pages, sites)

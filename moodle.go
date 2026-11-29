@@ -384,5 +384,9 @@ func (m *Moodle) Download(fileURL, dest string) error {
 			return errors.New("رفض المودل تنزيل الملف")
 		}
 	}
-	return os.Rename(tmp, dest)
+	if err := os.Rename(tmp, dest); err != nil {
+		return err
+	}
+	markFromWeb(dest, u)
+	return nil
 }

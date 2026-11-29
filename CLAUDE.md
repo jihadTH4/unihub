@@ -27,6 +27,13 @@ Desktop app (Windows) + Android app that syncs Moodle courses/assignments/notifi
 - Performance: `html.perf-lite` (no blur, small shadows, short transitions, `content-visibility` on list rows). `Config.Perf`/localStorage `uh-perf` = auto | full | lite; auto = weak hardware heuristics + a 2.5 s frame-time check at start (result cached in `uh-perf-detected`). `render()` skips identical HTML on the 5 s refresh; refresh pauses while the window is hidden. Settings is a bento grid (`.bento` 12 cols, `.tile.span-N`), every control saves immediately.
 - User data: `%AppData%\UniHub` (config.json, state.json, feedback.json, index.gob, backups/). Updates must never break these formats — add fields, don't rename.
 
+## Security notes (audit of 1.9.4, fixed in 1.9.5)
+- CI uses `go-version: stable` + `check-latest` (go.mod is only the minimum): every release gets the latest Go security fixes.
+- `markFromWeb` (motw.go) writes `:Zone.Identifier` (ZoneId=3, host only) on every downloaded file (Moodle, direct/Drive, yt-dlp) on Windows.
+- Feedback: the repo is public, so `trustedAuthor` shows only the user's own issues/comments and OWNER/MEMBER/COLLABORATOR ones; the owner (`GHManage` or login == repo owner) sees all. Fine-grained tokens can't write to others' public repos, so `public_repo` stays.
+- Diagnostics in public notes go through `private()` (chosen folders → `<مجلد الجامعة>\…`, user dirs, e-mails, tokens incl. `ghp_`/`github_pat_`).
+- `rootDir`/`extraDirs` may not be a drive root or the home folder (`/api/open` allows anything under them).
+
 ## Rules
 - Never delete or move user files. Never log tokens (use `redact`).
 - Keep the UI professional: SVG icons from the sprite (`ic("name")`), no emoji.

@@ -30,7 +30,9 @@ jobs:
 
       - uses: actions/setup-go@v5
         with:
-          go-version-file: go.mod
+          # always the newest stable Go: its security fixes go into every build (go.mod only sets the minimum)
+          go-version: stable
+          check-latest: true
 
       - name: تحديد رقم الإصدار
         id: v

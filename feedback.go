@@ -176,7 +176,31 @@ type ghIssue struct {
 	CreatedAt string    `json:"created_at"`
 	UpdatedAt string    `json:"updated_at"`
 	User      ghUser    `json:"user"`
+	Assoc     string    `json:"author_association"`
 	PR        *struct{} `json:"pull_request"`
+}
+
+// trustedAuthor: the repository is public, so anyone with a GitHub account can open an issue or
+// comment. Only the user's own notes and those of the project's owner and collaborators are shown
+// (and notified); the owner, who answers everyone, sees all of them.
+func trustedAuthor(login, assoc string) bool {
+	c := getConfig()
+	if c.GHManage || strings.EqualFold(c.GHLogin, ownerOf(currentRepo())) {
+		return true
+	}
+	if login != "" && strings.EqualFold(login, c.GHLogin) {
+		return true
+	}
+	switch assoc {
+	case "OWNER", "MEMBER", "COLLABORATOR":
+		return true
+	}
+	return false
+}
+
+func ownerOf(repo string) string {
+	o, _, _ := strings.Cut(repo, "/")
+	return o
 }
 
 // verifyGitHub checks a token and the repository, returning the login and whether the user can manage issues.
@@ -230,9 +254,43 @@ func publicBody(b string) string {
 	return strings.TrimSpace(b)
 }
 
-var secretRe = regexp.MustCompile(`(token=|wstoken=|Bearer )[^&\s"']+`)
+var (
+	secretRe = regexp.MustCompile(`(?i)(token=|Bearer |token["']?\s*:\s*["']?)[^&\s"',}]+`)
+	// what follows a chosen folder in a path is course and file names
+	underDirRe = regexp.MustCompile(`(<مجلد[^>]*>)[^\n:"']*`)
+	ghKeyRe    = regexp.MustCompile(`\b(gh[pousr]_|github_pat_)[A-Za-z0-9_]{10,}`)
+	// C:\Users\<name>\..., /home/<name>/..., /Users/<name>/... (any separator, any case)
+	userDirRe = regexp.MustCompile(`(?i)([A-Z]:[\\/]+Users[\\/]+|/home/|/Users/)[^\\/\s"':]+`)
+	emailRe   = regexp.MustCompile(`[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}`)
+)
 
-func redact(s string) string { return secretRe.ReplaceAllString(s, "${1}***") }
+func redact(s string) string {
+	s = secretRe.ReplaceAllString(s, "${1}***")
+	return ghKeyRe.ReplaceAllString(s, "${1}***")
+}
+
+// private removes what identifies the user before technical details go into a public note:
+// the folders they chose (they hold course names), their Windows user name and e-mail addresses.
+func private(s string) string {
+	s = redact(s)
+	c := getConfig()
+	dirs := append([]string{c.RootDir}, c.ExtraDirs...)
+	for i, d := range dirs {
+		if len(d) > 3 {
+			label := "<مجلد الجامعة>"
+			if i > 0 {
+				label = fmt.Sprintf("<مجلد %d>", i)
+			}
+			s = strings.ReplaceAll(s, d, label)
+		}
+	}
+	if h, err := os.UserHomeDir(); err == nil && len(h) > 3 {
+		s = strings.ReplaceAll(s, h, "<المجلد الشخصي>")
+	}
+	s = underDirRe.ReplaceAllString(s, "${1}\\…")
+	s = userDirRe.ReplaceAllString(s, "${1}***")
+	return emailRe.ReplaceAllString(s, "***@***")
+}
 
 func logTail(n int) string {
 	b, err := os.ReadFile(filepath.Join(dataDir, "unihub.log"))
@@ -243,7 +301,7 @@ func logTail(n int) string {
 	if len(lines) > n {
 		lines = lines[len(lines)-n:]
 	}
-	return redact(strings.Join(lines, "\n"))
+	return private(strings.Join(lines, "\n"))
 }
 
 func composeBody(it FBItem) string {
@@ -262,10 +320,10 @@ func composeBody(it FBItem) string {
 			sb.WriteString("- آخر مزامنة: " + time.Unix(lastSync, 0).Format("2006-01-02 15:04") + "\n")
 		}
 		if lastErr != "" {
-			sb.WriteString("- آخر خطأ مزامنة: " + redact(lastErr) + "\n")
+			sb.WriteString("- آخر خطأ مزامنة: " + private(lastErr) + "\n")
 		}
 		if u := getUpdateState(); u.Error != "" {
-			sb.WriteString("- آخر خطأ تحديث: " + u.Error + "\n")
+			sb.WriteString("- آخر خطأ تحديث: " + private(u.Error) + "\n")
 		}
 		if v := videoDiag(); v != "" {
 			sb.WriteString("- الفيديوهات: " + v + "\n")
@@ -363,7 +421,7 @@ func refreshThreads() error {
 	fbMu.Lock()
 	first := !fb.Fetched
 	for _, is := range issues {
-		if is.PR != nil || !strings.HasPrefix(strings.TrimSpace(is.Title), fbPrefix) {
+		if is.PR != nil || !strings.HasPrefix(strings.TrimSpace(is.Title), fbPrefix) || !trustedAuthor(is.User.Login, is.Assoc) {
 			continue
 		}
 		kind, title, _ := parseTitle(is.Title)
@@ -414,12 +472,16 @@ func threadComments(n int) ([]FBComment, error) {
 		Body      string `json:"body"`
 		CreatedAt string `json:"created_at"`
 		User      ghUser `json:"user"`
+		Assoc     string `json:"author_association"`
 	}
 	if err := ghDo("GET", fmt.Sprintf("/repos/%s/issues/%d/comments?per_page=100", repo, n), nil, &raw); err != nil {
 		return nil, err
 	}
 	var out []FBComment
 	for _, c := range raw {
+		if !trustedAuthor(c.User.Login, c.Assoc) {
+			continue
+		}
 		out = append(out, FBComment{Author: c.User.Login, Avatar: c.User.Avatar, Body: c.Body, Created: c.CreatedAt})
 	}
 	fbMu.Lock()

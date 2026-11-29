@@ -649,6 +649,7 @@ func downloadYT(r *VideoRec, dir string, t int64) error {
 	if final == "" || err != nil {
 		return errors.New(ytMessage(append(tail, "ERROR: لم يُعثر على الملف بعد التنزيل")))
 	}
+	markFromWeb(final, link)
 	stMu.Lock()
 	if x := st.Videos[r.Key]; x != nil {
 		x.Status, x.LocalPath, x.Error, x.Updated, x.Part = "done", final, "", false, ""

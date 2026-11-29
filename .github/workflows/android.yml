@@ -17,7 +17,9 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
-          go-version-file: go.mod
+          # always the newest stable Go: its security fixes go into every build (go.mod only sets the minimum)
+          go-version: stable
+          check-latest: true
       - uses: actions/setup-java@v5
         with:
           distribution: temurin

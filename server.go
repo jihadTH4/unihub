@@ -239,6 +239,11 @@ func newServer(port int) http.Handler {
 				writeErr(w, 400, "مسار مجلد غير صالح")
 				return
 			}
+			// a whole drive or the home folder would let the app open any file on it
+			if cl := filepath.Clean(p); filepath.Dir(cl) == cl || isHomeDir(cl) {
+				writeErr(w, 400, "اختر مجلداً داخل القرص، لا القرص كله أو مجلد المستخدم كله")
+				return
+			}
 			if err := os.MkdirAll(p, 0o755); err != nil {
 				writeErr(w, 400, "لا يمكن إنشاء المجلد: "+err.Error())
 				return
@@ -247,6 +252,10 @@ func newServer(port int) http.Handler {
 		for _, d := range req.ExtraDirs {
 			if fi, err := os.Stat(d); err != nil || !fi.IsDir() {
 				writeErr(w, 400, "المجلد غير موجود: "+d)
+				return
+			}
+			if cl := filepath.Clean(d); filepath.Dir(cl) == cl || isHomeDir(cl) {
+				writeErr(w, 400, "اختر مجلداً محدداً، لا القرص كله أو مجلد المستخدم كله: "+d)
 				return
 			}
 		}
@@ -702,7 +711,7 @@ func newServer(port int) http.Handler {
 			return
 		}
 		updateConfig(func(c *Config) {
-			c.GHToken, c.GHLogin = token, login
+			c.GHToken, c.GHLogin, c.GHManage = token, login, canManage
 			if repo != UpdateRepo || c.Repo != "" {
 				c.Repo = repo
 			}
@@ -839,6 +848,11 @@ func newServer(port int) http.Handler {
 
 func listen(port int) (net.Listener, error) {
 	return net.Listen("tcp", "127.0.0.1:"+strconv.Itoa(port))
+}
+
+func isHomeDir(p string) bool {
+	h, err := os.UserHomeDir()
+	return err == nil && strings.EqualFold(filepath.Clean(h), p)
 }
 
 // safeKey: theme and font names are short ASCII keys chosen from the page's lists.

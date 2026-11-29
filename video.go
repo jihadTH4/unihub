@@ -716,6 +716,11 @@ func downloadVideo(r *VideoRec) error {
 	if err := os.Rename(part, dest); err != nil {
 		return err
 	}
+	src := r.URL
+	if r.Source == SrcDrive {
+		src = "https://drive.google.com/"
+	}
+	markFromWeb(dest, src)
 	if r.TimeModified > 0 {
 		os.Chtimes(dest, time.Now(), time.Unix(r.TimeModified, 0))
 	}
