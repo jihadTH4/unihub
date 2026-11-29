@@ -645,6 +645,15 @@ table.prev td { padding: 7px 8px; border-bottom: 1px solid var(--line-2); overfl
 .vid-ic.ok .icon { fill: currentColor; stroke: none; width: 16px; height: 16px; margin-inline-start: 2px; }
 .vid-row .progress { max-width: 420px; }
 .vid-row .title { text-align: right; unicode-bidi: plaintext; }
+@media (max-width: 760px) {
+  .vid-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .vid-mode { gap: 10px; }
+  .vid-mode .seg { width: 100%; }
+  .vid-ic { width: 38px; height: 38px; border-radius: 11px; }
+  .vid-row .actions.icons { flex: 0 0 auto; margin-top: 0; }
+  #v-filter { flex-wrap: wrap; overflow: visible; width: 100%; }
+  #v-filter button { flex: 1 1 auto; }
+}
 
 /* ============ light mode for weak devices (html.perf-lite) ============
    Same look, cheaper to draw: no blur, no large shadows, shorter and fewer animations,
