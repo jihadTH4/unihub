@@ -51,7 +51,7 @@ func GetToken(base, username, password string) (string, error) {
 	form := url.Values{"username": {username}, "password": {password}, "service": {"moodle_mobile_app"}}
 	resp, err := httpClient.PostForm(base+"/login/token.php", form)
 	if err != nil {
-		return "", fmt.Errorf("تعذر الوصول لموقع المودل: %v", err)
+		return "", netWrap(err, "المودل")
 	}
 	defer resp.Body.Close()
 	body, _ := io.ReadAll(resp.Body)
@@ -92,12 +92,12 @@ func (m *Moodle) call(fn string, params map[string]string, out any) error {
 	}
 	resp, err := m.client.PostForm(m.Base+"/webservice/rest/server.php", form)
 	if err != nil {
-		return fmt.Errorf("تعذر الاتصال بالمودل: %v", err)
+		return netWrap(err, "المودل")
 	}
 	defer resp.Body.Close()
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return err
+		return netWrap(err, "المودل")
 	}
 	if len(body) > 0 && body[0] == '{' {
 		var e struct {
@@ -355,11 +355,11 @@ func (m *Moodle) Download(fileURL, dest string) error {
 	c := &http.Client{Timeout: 30 * time.Minute}
 	resp, err := c.Get(u)
 	if err != nil {
-		return errors.New(redact(err.Error())) // never leak the token into logs
+		return netWrapRedact(err, "المودل") // never leak the token into logs
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != 200 {
-		return fmt.Errorf("HTTP %d", resp.StatusCode)
+		return httpErr(resp.StatusCode)
 	}
 	ct := resp.Header.Get("Content-Type")
 	if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {

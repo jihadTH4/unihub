@@ -128,7 +128,7 @@ func expectedHash(ctx context.Context, t ytTool) (string, error) {
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != 200 {
-		return "", fmt.Errorf("HTTP %d", resp.StatusCode)
+		return "", httpErr(resp.StatusCode)
 	}
 	b, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	return hashFor(string(b), t.Asset)
@@ -219,7 +219,7 @@ func installTool(ctx context.Context, t ytTool, want string, progress func(done,
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != 200 {
-		return fmt.Errorf("HTTP %d", resp.StatusCode)
+		return httpErr(resp.StatusCode)
 	}
 	f, err := os.Create(tmp)
 	if err != nil {

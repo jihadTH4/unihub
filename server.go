@@ -127,7 +127,10 @@ func newServer(port int) http.Handler {
 			"newNotif":      newNotif,
 			"events":        st.Events,
 			"lastSync":      st.LastSync,
+			"gpa":           pickGPA(c, st.GPA),
+			"gradeAvg":      st.GradeAvg,
 			"lastError":     st.LastError,
+			"offlineErr":    st.OfflineErr,
 			"recent":        recent,
 			"sync":          getStatus(),
 			"index":         indexer.Status(),
@@ -419,6 +422,26 @@ func newServer(port int) http.Handler {
 			return
 		}
 		pauseVideo(req.Key, req.Cancel)
+		writeJSON(w, map[string]any{"ok": true})
+	})
+	mux.HandleFunc("/api/gpa", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Value float64 `json:"value"`
+			Scale float64 `json:"scale"`
+		}
+		readBody(r, &req)
+		var g *GPAInfo
+		if req.Value > 0 { // 0 = remove the manual entry
+			if req.Scale != 4 && req.Scale != 5 && req.Scale != 100 {
+				req.Scale = guessScale(req.Value)
+			}
+			if req.Value > req.Scale || req.Scale == 0 {
+				writeErr(w, 400, "المعدل خارج المجال المسموح")
+				return
+			}
+			g = &GPAInfo{Value: req.Value, Scale: req.Scale, Source: "manual"}
+		}
+		updateConfig(func(c *Config) { c.GPAManual = g })
 		writeJSON(w, map[string]any{"ok": true})
 	})
 	mux.HandleFunc("/api/videos/stop", func(w http.ResponseWriter, r *http.Request) {

@@ -151,7 +151,7 @@ func ghDo(method, path string, body any, out any) error {
 		case 410:
 			return errors.New("خاصية Issues معطلة في المستودع، فعّلها من إعدادات المستودع")
 		}
-		return fmt.Errorf("GitHub: HTTP %d", resp.StatusCode)
+		return httpErr(resp.StatusCode)
 	}
 	if out != nil {
 		return json.Unmarshal(data, out)
@@ -410,7 +410,7 @@ func refreshThreads() error {
 	var issues []ghIssue
 	if err := ghDo("GET", "/repos/"+repo+"/issues?state=all&per_page=100&sort=updated&direction=desc", nil, &issues); err != nil {
 		fbMu.Lock()
-		fb.LastError = err.Error()
+		fb.LastError = friendly(err)
 		fbMu.Unlock()
 		return err
 	}

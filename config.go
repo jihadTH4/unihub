@@ -25,8 +25,9 @@ type Config struct {
 	GHLogin       string      `json:"ghLogin"`
 	GHManage      bool        `json:"ghManage,omitempty"` // owner/collaborator of the notes repository: sees everyone's notes
 	AutoUpdate    bool        `json:"autoUpdate"`
-	Theme         string      `json:"theme"` // auto | light | dark
-	Links         []Link      `json:"links"` // the user's own university links (portal, pages, sites)
+	Theme         string      `json:"theme"`               // auto | light | dark
+	GPAManual     *GPAInfo    `json:"gpaManual,omitempty"` // the GPA the user typed in
+	Links         []Link      `json:"links"`               // the user's own university links (portal, pages, sites)
 	PinnedImages  []string    `json:"pinnedImages"`
 	HideInstall   bool        `json:"hideInstall"`  // the user chose «لاحقاً» on the install banner
 	Videos        string      `json:"videos"`       // lecture videos: auto | manual | off ("" = default for the device)

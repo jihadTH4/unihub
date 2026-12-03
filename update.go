@@ -152,7 +152,7 @@ func ghGet(path string, out any) error {
 		return errors.New("لم يتم العثور على إصدارات في المستودع بعد")
 	}
 	if resp.StatusCode != 200 {
-		return fmt.Errorf("GitHub: HTTP %d", resp.StatusCode)
+		return httpErr(resp.StatusCode)
 	}
 	return json.NewDecoder(resp.Body).Decode(out)
 }
@@ -181,7 +181,7 @@ func checkUpdate() (*ReleaseInfo, error) {
 		if web, werr := latestFromWeb(repo); werr == nil {
 			return finishCheck(web)
 		}
-		setUpd(func(u *UpdateState) { u.Error = err.Error() })
+		setUpd(func(u *UpdateState) { u.Error = friendly(err) })
 		return nil, err
 	}
 	info := &ReleaseInfo{Version: strings.TrimPrefix(rel.TagName, "v"), Notes: rel.Body, URL: rel.HTMLURL, Published: rel.PublishedAt}
@@ -241,7 +241,7 @@ func finishCheck(info *ReleaseInfo) (*ReleaseInfo, error) {
 	}
 	if info.exeURL == "" || info.sumURL == "" {
 		err := errors.New("الإصدار الجديد ما زال قيد التجهيز على GitHub، سيتم المحاولة لاحقاً")
-		setUpd(func(u *UpdateState) { u.Error = err.Error() })
+		setUpd(func(u *UpdateState) { u.Error = friendly(err) })
 		return nil, err
 	}
 	setUpd(func(u *UpdateState) { u.Available = info; u.Error = "" })
@@ -271,7 +271,7 @@ func downloadTo(url, dest string, pw *progressWriter) error {
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != 200 {
-		return fmt.Errorf("تعذر تنزيل التحديث (HTTP %d)", resp.StatusCode)
+		return fmt.Errorf("تعذر تنزيل التحديث: %w", httpErr(resp.StatusCode))
 	}
 	f, err := os.Create(dest)
 	if err != nil {
@@ -347,7 +347,7 @@ func applyUpdate() error {
 	upd.Installing, upd.Progress, upd.Error = true, 0, ""
 	updMu.Unlock()
 	fail := func(err error) error {
-		setUpd(func(u *UpdateState) { u.Installing = false; u.Error = err.Error() })
+		setUpd(func(u *UpdateState) { u.Installing = false; u.Error = friendly(err) })
 		return err
 	}
 

@@ -469,7 +469,7 @@ func videoWorker() {
 							x.Status = "new"
 						}
 					} else {
-						x.Status, x.Error = "error", err.Error()
+						x.Status, x.Error = "error", friendly(err)
 						x.Tries++
 					}
 				}
@@ -629,7 +629,7 @@ func downloadVideo(r *VideoRec) error {
 		if ctx.Err() != nil && vidStopped.Load() {
 			return context.Canceled
 		}
-		return errors.New(redact(err.Error()))
+		return netWrapRedact(err, "الموقع")
 	}
 	defer resp.Body.Close()
 	flags := os.O_CREATE | os.O_WRONLY
@@ -644,7 +644,7 @@ func downloadVideo(r *VideoRec) error {
 		os.Remove(part)
 		return errors.New("تعذر استكمال التنزيل، سيبدأ من جديد في المحاولة القادمة")
 	default:
-		return fmt.Errorf("HTTP %d", resp.StatusCode)
+		return httpErr(resp.StatusCode)
 	}
 	if r.Source != "" && strings.HasPrefix(resp.Header.Get("Content-Type"), "text/html") {
 		return errors.New("الموقع أرسل صفحة بدل الملف، افتحه من المتصفح")
@@ -708,7 +708,7 @@ func downloadVideo(r *VideoRec) error {
 			}
 			return errors.New("انقطع الاتصال أثناء التنزيل، سيُستكمل لاحقاً")
 		}
-		return errors.New(redact(werr.Error()))
+		return netWrapRedact(werr, "الموقع")
 	}
 	if total > 0 && done < total {
 		return errors.New("انقطع الاتصال أثناء التنزيل، سيُستكمل لاحقاً")

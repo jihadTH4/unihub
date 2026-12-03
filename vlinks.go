@@ -579,7 +579,7 @@ func youtubeTitle(id string) (string, error) {
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != 200 {
-		return "", fmt.Errorf("HTTP %d", resp.StatusCode)
+		return "", httpErr(resp.StatusCode)
 	}
 	var o struct {
 		Title string `json:"title"`
@@ -749,7 +749,7 @@ func listDriveFolder(id, rk string) (string, []driveEntry, error) {
 		return "", nil, errors.New("المجلد غير موجود على Google Drive")
 	}
 	if resp.StatusCode != 200 {
-		return "", nil, fmt.Errorf("Google Drive: HTTP %d", resp.StatusCode)
+		return "", nil, httpErr(resp.StatusCode)
 	}
 	b, _ := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
 	page := string(b)

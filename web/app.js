@@ -441,7 +441,10 @@ function renderBanners() {
       <button class="btn sm ghost" id="bn-notes">ما الجديد؟</button><button class="btn sm gold" id="bn-upd">${ic("download")}تحديث الآن</button></div>`);
   }
   if (S.lastError && S.linked && !S.sync.running) {
-    b.push(`<div class="banner warn"><div class="b-ic">${ic("alert")}</div><div class="b-txt"><b>تنبيه من المزامنة</b><span>${esc(S.lastError)}</span></div></div>`);
+    const net = S.offlineErr;
+    b.push(`<div class="banner ${net ? "net" : "warn"}"><div class="b-ic">${ic(net ? "wifi-off" : "alert")}</div><div class="b-txt"><b>${net ? "لا يوجد اتصال بالإنترنت" : "تعذّرت المزامنة"}</b>
+      <span>${esc(S.lastError)}</span>${net ? `<span class="b-sub">ملفاتك وبحثك وواجباتك المحفوظة تعمل كالمعتاد${S.lastSync ? "، وآخر مزامنة ناجحة " + esc(ago(S.lastSync)) : ""}. ستتم المزامنة تلقائياً عند عودة الاتصال.</span>` : ""}</div>
+      <button class="btn sm ghost" id="bn-sync">${ic("refresh")}إعادة المحاولة</button></div>`);
   }
   if (S.canInstall && !S.installed && !S.hideInstall) {
     b.push(`<div class="banner"><div class="b-ic">${ic("install")}</div><div class="b-txt"><b>ثبّت البرنامج على جهازك</b>
@@ -454,6 +457,7 @@ function renderBanners() {
     box.dataset.html = html;
     box.innerHTML = html;
     $("#bn-upd")?.addEventListener("click", startUpdate);
+    $("#bn-sync")?.addEventListener("click", async () => { await api("/api/sync", {}); toast("بدأت المزامنة مع المودل", "refresh"); setTimeout(refresh, 800); });
     $("#bn-notes")?.addEventListener("click", () => showNotes(S.update.available));
     $("#bn-later")?.addEventListener("click", () => {
       S.hideInstall = true; renderBanners();
@@ -545,6 +549,34 @@ document.addEventListener("keydown", (e) => {
   if (el && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); go(el.dataset.go); }
 });
 
+const gpaCards = () => {
+  if (!S.linked) return "";
+  const g = S.gpa, a = S.gradeAvg;
+  const gv = g ? `${g.value.toLocaleString("en", { maximumFractionDigits: 2 })}${g.scale ? `<small> / ${g.scale}</small>` : ""}` : "—";
+  const gsub = g ? (g.source === "manual" ? "المعدل التراكمي (أدخلتَه أنت)" : "المعدل التراكمي (من ملفك في المودل)") : "المعدل التراكمي";
+  return `<div class="stats gpa-stats">
+    <div class="stat"><div class="ic">${ic("cap", "lg")}</div><div><b dir="ltr" class="gpa-v">${gv}</b><span>${gsub}</span>
+      ${g ? "" : `<span class="gpa-hint">لا يخزّنه المودل غالباً؛ أدخله من كشف درجاتك</span>`}</div>
+      <button class="btn sm ghost gpa-edit" data-gpa-edit>${ic("pencil")}${g?.source === "manual" ? "تعديل" : g ? "تصحيح" : "إدخاله"}</button></div>
+    ${a ? `<div class="stat"><div class="ic green">${ic("gauge", "lg")}</div><div><b dir="ltr" class="gpa-v">${a.percent.toLocaleString("en", { maximumFractionDigits: 1 })}%</b><span>متوسط درجات موادك الحالية (${a.courses} ${a.courses > 10 ? "مادة" : "مواد"} في المودل)</span></div></div>` : ""}
+  </div>`;
+};
+
+document.addEventListener("click", (e) => {
+  if (!e.target.closest("[data-gpa-edit]")) return;
+  const g = S.gpa;
+  modal(`<h2>${ic("cap")}المعدل التراكمي</h2>
+    <p class="muted" style="margin:10px 0 14px">يقرؤه البرنامج من ملفك في المودل إن وُجد فيه، وإلا فأدخله من كشف درجاتك الرسمي في صفحة الطالب. يُحفظ على هذا الجهاز فقط.</p>
+    <div class="row wrap"><input class="in" id="gpa-v" inputmode="decimal" dir="ltr" placeholder="مثال: 3.45" value="${g ? g.value : ""}" style="flex:1;min-width:120px">
+      <div class="seg" id="gpa-s">${[4, 5, 100].map((s) => `<button data-s="${s}" class="${(g?.scale || 4) === s ? "on" : ""}">من ${s}</button>`).join("")}</div></div>
+    <div class="row" style="margin-top:16px"><button class="btn ghost danger" id="gpa-rm" ${S.gpa?.source === "manual" ? "" : "hidden"}>حذف ما أدخلته</button><span class="spacer"></span><button class="btn ghost" data-close>رجوع</button><button class="btn gold" id="gpa-ok">حفظ</button></div>`);
+  let scale = g?.scale || 4;
+  $$("#gpa-s button").forEach((b) => b.addEventListener("click", () => { scale = +b.dataset.s; $$("#gpa-s button").forEach((x) => x.classList.toggle("on", x === b)); }));
+  const send = async (value) => { try { await api("/api/gpa", { value, scale }); closeModal(); await refresh(); render(true); } catch (er) { toast(er.message, "alert"); } };
+  $("#gpa-ok").addEventListener("click", () => { const v = parseFloat(($("#gpa-v").value || "").replace(/[٠-٩]/g, (d) => "٠١٢٣٤٥٦٧٨٩".indexOf(d)).replace("٫", ".").replace(",", ".")); if (!(v > 0 && v <= scale)) { toast(`اكتب رقماً بين 0 و ${scale}`, "alert"); return; } send(v); });
+  $("#gpa-rm").addEventListener("click", () => send(0));
+});
+
 views.home = () => {
   const up = upcoming();
   const pending = (S.assignments || []).filter((a) => a.status !== "submitted" && a.due > S.now).length;
@@ -558,6 +590,7 @@ views.home = () => {
     ${statLink("search", "search", "blue", S.index.docs.toLocaleString("en"), "ملف قابل للبحث")}
     ${statLink("notifications", "bell", "green", S.newNotif || 0, "إشعار جديد")}
   </div>
+  ${gpaCards()}
   ${pinnedCard()}
   ${(S.links || []).length ? `<div class="card" style="margin-bottom:20px">${cardHead("link", "روابطي", `<a data-go="links" class="small">تعديل</a>`)}
     <div class="quick-links">${S.links.map(qlink).join("")}</div></div>` : ""}
@@ -612,6 +645,9 @@ views.course = (v) => {
 
 /* ================= lecture videos ================= */
 let VID = null, vidTimer = null, vidFilter = "all", vidQuery = "";
+// courses whose video section the user folded (remembered on this device)
+const vidFold = new Set((() => { try { return JSON.parse(localStorage.getItem("vidFold") || "[]"); } catch { return []; } })());
+const saveFold = () => { try { localStorage.setItem("vidFold", JSON.stringify([...vidFold])); } catch {} };
 // Arabic-friendly matching for the videos search: no diacritics, one form of alef/yaa/taa marbuta
 const normAr = (t) => String(t || "").toLowerCase().replace(/[\u064B-\u065F\u0670\u0640]/g, "").replace(/[أإآٱ]/g, "ا").replace(/ى/g, "ي").replace(/ة/g, "ه").replace(/ؤ/g, "و").replace(/ئ/g, "ي");
 const vidModes = { auto: "تلقائي", manual: "يدوي", off: "إيقاف" };
@@ -760,6 +796,7 @@ views.videos = (v) => {
     <div class="row wrap" style="margin:18px 0 14px"><div class="seg" id="v-filter">${[["all", "الكل"], ["todo", "غير منزّلة"], ["done", "على جهازي"], ["links", "للمشاهدة أونلاين"], ["hidden", `متجاهلة${hiddenList.length ? ` (${hiddenList.length})` : ""}`]].map(([k, t]) => `<button data-f="${k}" class="${vidFilter === k ? "on" : ""}">${t}</button>`).join("")}</div>
       <label class="vid-search">${ic("search")}<input id="v-search" type="search" placeholder="ابحث في الفيديوهات: اسم، مادة…" value="${esc(vidQuery)}" autocomplete="off"></label>
       ${vidFilter === "hidden" && hiddenList.length ? `<button class="btn sm" id="v-showall">${ic("eye")}إظهار الكل</button>` : ""}
+      ${Object.keys(groups).length > 1 ? `<button class="btn sm ghost" id="v-fold">${ic("chev-down")}${Object.keys(groups).every((c) => vidFold.has(c)) ? "فتح كل المواد" : "طيّ كل المواد"}</button>` : ""}
       ${VID.resolving ? `<span class="muted small">${ic("refresh")}جارٍ قراءة الروابط…</span>` : folders.length ? `<button class="btn sm ghost" id="v-recheck">${ic("refresh")}فحص مجلدات Drive الآن</button>` : ""}</div>
     ${Object.entries(groups).map(([course, list]) => {
       const b = courseBody(course, list);
@@ -768,7 +805,9 @@ views.videos = (v) => {
       const get = items.filter((i) => i.course === course && ["new", "error", "paused"].includes(i.status)).map((i) => i.key);
       const busy = items.filter((i) => i.course === course && ["queued", "downloading"].includes(i.status)).length;
       const extra = `<div class="row" style="gap:8px">${busy ? `<span class="pill blue">${ic("download")}${busy} قيد التنزيل</span>` : ""}${get.length ? `<button class="btn sm primary" data-vgetall="${esc(get.join(","))}" data-course-name="${esc(course)}" title="تنزيل كل ما لم يُنزّل من هذه المادة">${ic("download")}تنزيل الكل (${get.length})</button>` : ""}<span class="pill gray">${list.length}</span></div>`;
-      return `<div class="card" style="margin-bottom:16px">${cardHead("book", esc(course), extra)}${b}</div>`;
+      const open = words.length > 0 || !vidFold.has(course); // searching always shows the matches
+      return `<div class="card vid-card ${open ? "" : "folded"}" style="margin-bottom:16px"><div class="card-head vid-ch" data-vtoggle="${esc(course)}" role="button" tabindex="0" aria-expanded="${open}" title="${open ? "طيّ" : "فتح"} فيديوهات المادة">
+        <h2><span class="chip-ic">${ic("book")}</span>${esc(course)}</h2>${extra}<span class="vch">${ic("chev-down")}</span></div>${open ? b : ""}</div>`;
     }).join("")
       || `<div class="card">${empty("video", mode === "off" ? "جلب الفيديوهات متوقف. اختر «تلقائي» أو «يدوي»" : words.length ? `لا توجد فيديوهات تطابق «${esc(vidQuery)}»` : items.length ? "لا شيء هنا" : "لم يُعثر على فيديوهات بعد")}
         ${mode !== "off" && !items.length ? `<p class="hint" style="text-align:center;max-width:520px;margin:0 auto 6px">يبحث البرنامج في كل مادة عن ملفات الفيديو وروابط يوتيوب وGoogle Drive وZoom. إذا كان الدكتور يرسل الروابط في مجموعة واتساب أو تيليجرام، أضفها بزر «إضافة رابط».</p>` : ""}</div>`}`;
@@ -778,6 +817,11 @@ views.videos = (v) => {
     }));
     $("#v-all")?.addEventListener("click", async () => { await api("/api/videos/get", {}); toast("بدأ التنزيل", "download"); tick(); });
     if (dock) v.insertAdjacentHTML("beforeend", dock);
+    $("#v-fold")?.addEventListener("click", () => {
+      const all = Object.keys(groups), allFolded = all.every((c) => vidFold.has(c));
+      all.forEach((c) => (allFolded ? vidFold.delete(c) : vidFold.add(c)));
+      saveFold(); draw();
+    });
     $("#v-recheck")?.addEventListener("click", async () => { await api("/api/videos/refresh", {}); toast("جارٍ فحص المجلدات", "refresh"); setTimeout(tick, 400); });
     $$("#v-mode button").forEach((b) => b.addEventListener("click", async () => {
       await api("/api/settings", { videos: b.dataset.m });
@@ -794,7 +838,14 @@ views.videos = (v) => {
     });
   };
   // one click handler for the rows (they are redrawn every second while downloading)
+  v.onkeydown = (e) => { if ((e.key === "Enter" || e.key === " ") && e.target.matches?.("[data-vtoggle]")) { e.preventDefault(); e.target.click(); } };
   v.onclick = async (e) => {
+    const tg = e.target.closest("[data-vtoggle]");
+    if (tg && !e.target.closest("button,a")) {
+      const c = tg.dataset.vtoggle;
+      vidFold.has(c) ? vidFold.delete(c) : vidFold.add(c);
+      saveFold(); draw(); return;
+    }
     const b = e.target.closest("[data-vget],[data-vgetall],[data-vhide],[data-vshow],[data-vwatch],[data-vseen],[data-vrm],[data-vpause],[data-vcancel],[data-vstopall],[data-vcancelall]");
     if (!b) return;
     e.stopPropagation();
@@ -2186,6 +2237,8 @@ function fromHash() {
   go(view, view === "course" ? { id: +arg } : {}, true);
   return true;
 }
+// the connection came back: sync right away instead of waiting for the next round
+window.addEventListener("online", () => { if (S?.linked && S.lastError) api("/api/sync", {}).then(() => setTimeout(refresh, 800)).catch(() => {}); });
 window.addEventListener("popstate", () => { if (!fromHash()) go("home", {}, true); });
 
 (async function start() {

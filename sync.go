@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -87,7 +88,10 @@ type State struct {
 	SeenNotif     map[int]bool            `json:"seenNotif"`
 	Reminded      map[int]bool            `json:"reminded"`
 	LastSync      int64                   `json:"lastSync"`
+	GPA           *GPAInfo                `json:"gpa,omitempty"`
+	GradeAvg      *GradeAvg               `json:"gradeAvg,omitempty"`
 	LastError     string                  `json:"lastError"`
+	OfflineErr    bool                    `json:"offlineErr,omitempty"` // the last error was a connection problem
 	FirstSyncDone bool                    `json:"firstSyncDone"`
 	Videos        map[string]*VideoRec    `json:"videos"`
 	Calendar      []CalItem               `json:"calendar"`
@@ -282,14 +286,34 @@ func runSync() error {
 	stMu.Lock()
 	st.LastSync = time.Now().Unix()
 	if err != nil {
-		st.LastError = err.Error()
+		st.LastError = friendly(err)
+		st.OfflineErr = isNetErr(err)
 	} else {
-		st.LastError = ""
+		st.LastError, st.OfflineErr = "", false
 	}
 	stMu.Unlock()
 	saveState()
 	go indexer.Rescan()
+	if isNetErr(err) {
+		retrySoon()
+	}
 	return err
+}
+
+var retryPending atomic.Bool
+
+// retrySoon: no connection, so try again in a minute instead of waiting for the next round (once at a time).
+func retrySoon() {
+	if !retryPending.CompareAndSwap(false, true) {
+		return
+	}
+	go func() {
+		time.Sleep(time.Minute)
+		retryPending.Store(false)
+		if getConfig().Token != "" {
+			runSync()
+		}
+	}()
 }
 
 func doSync(c Config) error {
@@ -331,6 +355,7 @@ func doSync(c Config) error {
 
 	var newFiles []string
 	var errs []string
+	var netErr error // first connection problem: the whole sync is then reported as "no connection"
 	setStatus(func(s *SyncStatus) {
 		s.Phase = "تنزيل المحاضرات والملفات"
 		s.Total = len(activeIDs)
@@ -345,7 +370,10 @@ func doSync(c Config) error {
 		}
 		secs, err := m.CourseContents(cr.ID)
 		if err != nil {
-			errs = append(errs, cr.Name+": "+err.Error())
+			if isNetErr(err) && netErr == nil {
+				netErr = err
+			}
+			errs = append(errs, cr.Name+": "+friendly(err))
 			continue
 		}
 		vf := videoFinder{m: m, cr: cr, urls: urlActivities(m, cr.ID, secs, videosOn)}
@@ -413,7 +441,10 @@ func doSync(c Config) error {
 					}
 					name, err := syncFile(m, cr, sec, mod, f)
 					if err != nil {
-						errs = append(errs, f.FileName+": "+err.Error())
+						if isNetErr(err) && netErr == nil {
+							netErr = err
+						}
+						errs = append(errs, f.FileName+": "+friendly(err))
 					} else if name != "" {
 						newFiles = append(newFiles, name)
 						setStatus(func(s *SyncStatus) { s.NewFiles++ })
@@ -425,11 +456,19 @@ func doSync(c Config) error {
 		saveState()
 	}
 
+	if netErr == nil {
+		setStatus(func(s *SyncStatus) { s.Phase = "المعدل والدرجات" })
+		syncGPA(m, c.UserID, activeIDs)
+	}
+
 	// assignments
 	setStatus(func(s *SyncStatus) { s.Phase = "الواجبات" })
 	if len(activeIDs) > 0 {
 		if am, err := m.Assignments(activeIDs); err != nil {
-			errs = append(errs, "الواجبات: "+err.Error())
+			if isNetErr(err) && netErr == nil {
+				netErr = err
+			}
+			errs = append(errs, "الواجبات: "+friendly(err))
 		} else {
 			newFiles = append(newFiles, syncAssignments(m, c, courseRecs, am)...)
 		}
@@ -521,6 +560,9 @@ func doSync(c Config) error {
 	stMu.Lock()
 	st.FirstSyncDone = true
 	stMu.Unlock()
+	if netErr != nil {
+		return netErr
+	}
 	if len(errs) > 0 {
 		log.Println("sync errors:", errs)
 		if len(errs) > 3 {
