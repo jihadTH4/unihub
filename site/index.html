@@ -5,21 +5,22 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>منظّم الجامعة — محاضراتك وواجباتك من المودل، مرتبة تلقائياً</title>
 <meta name="description" content="برنامج مجاني لويندوز وأندرويد يربط حسابك في المودل، ينزّل المحاضرات والواجبات ويرتبها تلقائياً، ويبحث داخل محتوى الملفات بالعربي والإنجليزي.">
-<meta name="theme-color" content="#0c1230">
+<meta name="theme-color" content="#0a2f57">
 <meta property="og:title" content="منظّم الجامعة">
 <meta property="og:description" content="محاضراتك وواجباتك من المودل، مرتبة تلقائياً وجاهزة للبحث. لويندوز وأندرويد.">
 <meta property="og:image" content="img/sd_home.webp">
 <link rel="icon" href="icon.svg">
 <style>
+@font-face { font-family: "Noto Kufi Arabic"; src: url("fonts/NotoKufiArabic.woff") format("woff"); font-weight: 100 900; font-display: swap; }
 :root {
-  --navy: #0c1230; --navy-2: #121a3c; --navy-3: #1b2552; --ink: #151a2e; --ink-2: #3a4060; --muted: #6f7390;
-  --bg: #f5f3ee; --surface: #fff; --line: #e9e5dc; --gold: #d7b266; --gold-2: #ecd08e; --gold-ink: #8a6420; --gold-soft: #f7efdd;
-  --green: #2c7a51; --r: 22px; --ease: cubic-bezier(.2, .7, .2, 1);
+  --navy: #0a2f57; --navy-2: #0e4a86; --navy-3: #2563eb; --ink: #0f1b33; --ink-2: #3b4963; --muted: #6b7a92;
+  --bg: #f3f6fb; --surface: #fff; --line: #e3e9f2; --gold: #22d3ee; --gold-2: #a5f3fc; --gold-ink: #0e7490; --gold-soft: #e0f4f9;
+  --green: #15803d; --r: 22px; --ease: cubic-bezier(.2, .7, .2, 1);
 }
 * { box-sizing: border-box; }
 html { scroll-behavior: smooth; overflow-x: hidden; }
 body {
-  margin: 0; font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, "Noto Sans Arabic", Tahoma, sans-serif;
+  margin: 0; font-family: "Noto Kufi Arabic", "Segoe UI", Tahoma, system-ui, sans-serif;
   color: var(--ink); background: var(--bg); line-height: 1.75; font-size: 16px; -webkit-font-smoothing: antialiased; font-variant-numeric: tabular-nums;
 }
 a { color: inherit; text-decoration: none; }
@@ -29,29 +30,29 @@ img { max-width: 100%; display: block; }
 
 /* ---------- header ---------- */
 .nav { position: fixed; inset: 0 0 auto; z-index: 20; transition: background .3s, box-shadow .3s, backdrop-filter .3s; }
-.nav.solid { background: rgba(12, 18, 48, .82); backdrop-filter: blur(14px) saturate(1.3); box-shadow: 0 1px 0 rgba(255, 255, 255, .06); }
+.nav.solid { background: rgba(10, 47, 87, .85); backdrop-filter: blur(14px) saturate(1.3); box-shadow: 0 1px 0 rgba(255, 255, 255, .06); }
 .nav .wrap { display: flex; align-items: center; gap: 28px; height: 70px; }
 .logo { display: flex; align-items: center; gap: 11px; color: #fff; font-weight: 700; font-size: 17px; }
 .logo img { width: 36px; height: 36px; }
 .nav-links { display: flex; gap: 6px; margin-inline-start: auto; }
 .nav-links a { color: rgba(255, 255, 255, .72); padding: 7px 13px; border-radius: 10px; font-size: 14.5px; transition: color .15s, background .15s; }
 .nav-links a:hover { color: #fff; background: rgba(255, 255, 255, .07); }
-.nav-cta { display: inline-flex; align-items: center; gap: 8px; padding: 9px 18px; border-radius: 12px; background: linear-gradient(135deg, #ecd08e, #c79a47); color: #141b3d; font-weight: 700; font-size: 14.5px; }
+.nav-cta { display: inline-flex; align-items: center; gap: 8px; padding: 9px 18px; border-radius: 12px; background: linear-gradient(135deg, #67e8f9, #0891b2); color: #04303b; font-weight: 700; font-size: 14.5px; }
 
 /* ---------- hero ---------- */
 .hero {
   position: relative; overflow: hidden; color: #fff; padding: 140px 0 110px;
   background:
-    radial-gradient(900px 500px at 85% -10%, rgba(215, 178, 102, .18), transparent 60%),
+    radial-gradient(900px 500px at 85% -10%, rgba(103, 232, 249, .18), transparent 60%),
     radial-gradient(700px 500px at 0% 30%, rgba(80, 100, 220, .22), transparent 60%),
-    linear-gradient(180deg, #0c1230 0%, #121a3c 70%, #16204a 100%);
+    linear-gradient(160deg, #0a2f57 0%, #0e4a86 55%, #3b2ea8 100%);
 }
 .hero::after { content: ""; position: absolute; inset: auto 0 0; height: 70px; background: linear-gradient(transparent, var(--bg)); pointer-events: none; }
 .hero-grid { display: grid; grid-template-columns: 1.02fr 1fr; gap: 48px; align-items: center; position: relative; z-index: 1; }
 .pill { display: inline-flex; align-items: center; gap: 8px; padding: 6px 14px 6px 8px; border-radius: 30px; background: rgba(255, 255, 255, .06); border: 1px solid rgba(255, 255, 255, .1); color: #f1d79c; font-size: 13.5px; }
-.pill b { background: rgba(215, 178, 102, .18); color: #f6dfa5; border-radius: 20px; padding: 1px 10px; font-weight: 700; }
+.pill b { background: rgba(103, 232, 249, .18); color: #cffafe; border-radius: 20px; padding: 1px 10px; font-weight: 700; }
 h1 { font-size: clamp(36px, 5.4vw, 60px); line-height: 1.22; margin: 20px 0 18px; letter-spacing: -.5px; font-weight: 800; }
-h1 .g { background: linear-gradient(120deg, #f6de9a, #d9b260 45%, #b3832e); -webkit-background-clip: text; background-clip: text; color: transparent; }
+h1 .g { background: linear-gradient(120deg, #67e8f9, #a5b4fc 50%, #f9a8d4); -webkit-background-clip: text; background-clip: text; color: transparent; }
 .lead { color: rgba(255, 255, 255, .74); font-size: clamp(16px, 1.6vw, 19px); max-width: 560px; margin: 0 0 32px; }
 .dl-row { display: flex; gap: 12px; flex-wrap: wrap; }
 .dl {
@@ -62,7 +63,7 @@ h1 .g { background: linear-gradient(120deg, #f6de9a, #d9b260 45%, #b3832e); -web
 .dl small { display: block; font-weight: 500; font-size: 12.5px; opacity: .75; line-height: 1.3; }
 .dl span { line-height: 1.35; }
 .dl .icon { width: 26px; height: 26px; }
-.dl.primary { background: linear-gradient(135deg, #ecd08e, #c79a47); color: #141b3d; box-shadow: 0 14px 34px -12px rgba(215, 178, 102, .6); }
+.dl.primary { background: linear-gradient(135deg, #67e8f9, #0891b2); color: #04303b; box-shadow: 0 14px 34px -12px rgba(103, 232, 249, .6); }
 .dl.ghost { background: rgba(255, 255, 255, .06); color: #fff; border-color: rgba(255, 255, 255, .14); }
 .dl.ghost:hover { background: rgba(255, 255, 255, .1); }
 .dl.off { opacity: .55; pointer-events: none; }
@@ -123,8 +124,8 @@ h2 { font-size: clamp(28px, 3.4vw, 40px); line-height: 1.3; margin: 8px 0 14px; 
 .shot.mobile { max-width: 300px; justify-self: center; border-radius: 30px; }
 
 .downloads { display: grid; grid-template-columns: 1fr 1fr; gap: 22px; }
-.dcard { position: relative; overflow: hidden; border-radius: 26px; padding: 32px; background: linear-gradient(160deg, #121a3c, #0c1230); color: #fff; border: 1px solid rgba(255, 255, 255, .06); }
-.dcard::after { content: ""; position: absolute; width: 280px; height: 280px; top: -120px; left: -100px; background: radial-gradient(circle, rgba(215, 178, 102, .22), transparent 70%); }
+.dcard { position: relative; overflow: hidden; border-radius: 26px; padding: 32px; background: linear-gradient(160deg, #0e4a86, #0a2f57); color: #fff; border: 1px solid rgba(255, 255, 255, .06); }
+.dcard::after { content: ""; position: absolute; width: 280px; height: 280px; top: -120px; left: -100px; background: radial-gradient(circle, rgba(103, 232, 249, .22), transparent 70%); }
 .dcard .top { display: flex; align-items: center; gap: 14px; margin-bottom: 18px; }
 .dcard .di { width: 54px; height: 54px; border-radius: 16px; background: rgba(255, 255, 255, .07); display: flex; align-items: center; justify-content: center; color: var(--gold-2); }
 .dcard .di .icon { width: 28px; height: 28px; }
@@ -153,7 +154,7 @@ summary .icon { transition: transform .25s var(--ease); color: var(--muted); }
 details[open] summary .icon { transform: rotate(180deg); }
 details p { margin: 0 0 18px; color: var(--ink-2); }
 
-.cta { text-align: center; color: #fff; background: radial-gradient(700px 300px at 50% 0, rgba(215, 178, 102, .2), transparent 70%), linear-gradient(180deg, #121a3c, #0c1230); border-radius: 30px; padding: 64px 24px; }
+.cta { text-align: center; color: #fff; background: radial-gradient(700px 300px at 50% 0, rgba(103, 232, 249, .2), transparent 70%), linear-gradient(180deg, #0a2f57, #0a2f57); border-radius: 30px; padding: 64px 24px; }
 .cta h2 { color: #fff; }
 .cta p { color: rgba(255, 255, 255, .7); margin: 0 auto 28px; max-width: 520px; }
 .cta .dl-row { justify-content: center; }

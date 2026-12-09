@@ -133,7 +133,7 @@ function fileRow(f, o = {}) {
 const empty = (icon, text) => `<div class="empty">${ic(icon)}<div>${text}</div></div>`;
 const head = (title, sub = "", actions = "", eyebrow = "") =>
   `<div class="page-head"><div>${eyebrow ? `<div class="eyebrow">${eyebrow}</div>` : ""}<h1>${title}</h1>${sub ? `<p>${sub}</p>` : ""}</div><div class="row wrap">${actions}</div></div>`;
-const cardHead = (icon, title, extra = "") => `<div class="card-head"><h2><span class="chip-ic">${ic(icon)}</span>${title}</h2>${extra}</div>`;
+const cardHead = (icon, title, extra = "", tone = "") => `<div class="card-head"><h2><span class="chip-ic${tone ? " c-" + tone : ""}">${ic(icon)}</span>${title}</h2>${extra}</div>`;
 
 /* ================= theme ================= */
 const mq = matchMedia("(prefers-color-scheme: dark)");
@@ -151,52 +151,47 @@ function applyTheme(t, save) {
    marked "dark" are always dark. The CSS is cached in localStorage so the page opens in the right
    colours before the script runs (see the head script in index.html). */
 const PALETTES = [
-  { k: "", t: "كلاسيكي", d: "كحلي وذهبي", h: 230, s: 50, a: 39, as: 55 },
-  { k: "royal", t: "الأزرق الملكي", h: 224, s: 58, a: 214, as: 85 },
-  { k: "ocean", t: "المحيط", h: 205, s: 62, a: 42, as: 92 },
-  { k: "teal", t: "فيروزي", h: 188, s: 48, a: 178, as: 66 },
-  { k: "emerald", t: "زمردي", h: 162, s: 42, a: 152, as: 58 },
-  { k: "forest", t: "الغابة", h: 135, s: 26, a: 44, as: 62 },
-  { k: "olive", t: "زيتوني", h: 75, s: 22, a: 85, as: 48 },
-  { k: "sand", t: "رملي", h: 36, s: 32, a: 26, as: 62 },
-  { k: "coffee", t: "قهوة", h: 24, s: 26, a: 30, as: 48 },
-  { k: "sunset", t: "الغروب", h: 16, s: 40, a: 22, as: 85 },
-  { k: "crimson", t: "قرمزي", h: 355, s: 40, a: 2, as: 68 },
-  { k: "maroon", t: "عنابي", h: 345, s: 46, a: 36, as: 62 },
-  { k: "rose", t: "وردي", h: 335, s: 36, a: 338, as: 66 },
-  { k: "lavender", t: "لافندر", h: 252, s: 34, a: 318, as: 46 },
-  { k: "violet", t: "بنفسجي", h: 266, s: 42, a: 272, as: 62 },
-  { k: "slate", t: "رمادي هادئ", h: 215, s: 12, a: 205, as: 30 },
+  { k: "", t: "ملوّن", d: "الافتراضي: أزرق مخضر مع ألوان تدل على المعنى", h: 214, s: 28, a: 192, as: 90 },
+  { k: "royal", t: "الأزرق الملكي", h: 224, s: 40, a: 224, as: 76 },
+  { k: "ocean", t: "المحيط", h: 205, s: 40, a: 205, as: 88 },
+  { k: "emerald", t: "زمردي", h: 162, s: 30, a: 158, as: 84 },
+  { k: "forest", t: "الغابة", h: 135, s: 22, a: 140, as: 58 },
+  { k: "olive", t: "زيتوني", h: 75, s: 18, a: 80, as: 56 },
+  { k: "sand", t: "رملي", h: 36, s: 26, a: 32, as: 80 },
+  { k: "sunset", t: "الغروب", h: 16, s: 30, a: 16, as: 88 },
+  { k: "crimson", t: "قرمزي", h: 355, s: 30, a: 352, as: 74 },
+  { k: "rose", t: "وردي", h: 335, s: 30, a: 334, as: 76 },
+  { k: "lavender", t: "لافندر", h: 252, s: 30, a: 256, as: 70 },
+  { k: "violet", t: "بنفسجي", h: 266, s: 34, a: 268, as: 74 },
+  { k: "slate", t: "رمادي هادئ", h: 215, s: 12, a: 215, as: 28 },
   { k: "mono", t: "أبيض وأسود", h: 0, s: 0, a: 0, as: 0 },
   { k: "midnight", t: "منتصف الليل", d: "داكن دائماً", h: 232, s: 40, a: 196, as: 80, dark: true },
-  { k: "oled", t: "أسود كامل", d: "داكن دائماً، يوفّر بطارية الجوال", h: 0, s: 0, a: 39, as: 60, dark: true, black: true },
+  { k: "oled", t: "أسود كامل", d: "داكن دائماً، يوفّر بطارية الجوال", h: 0, s: 0, a: 192, as: 80, dark: true, black: true },
   { k: "dracula", t: "دراكولا", d: "داكن دائماً", h: 250, s: 22, a: 290, as: 80, dark: true },
 ];
 const hsl = (h, s, l, a) => a == null ? `hsl(${h} ${s}% ${l}%)` : `hsl(${h} ${s}% ${l}% / ${a})`;
 function paletteVars(p, dark) {
   const { h, s, a, as } = p, gray = s === 0 && as === 0;
   if (!dark) return {
-    "--bg": hsl(h, s * 0.35, 96), "--surface": "#ffffff", "--surface-2": hsl(h, s * 0.3, 98.3),
-    "--ink": hsl(h, Math.min(40, s * 0.7), 13), "--ink-2": hsl(h, s * 0.35, 29), "--muted": hsl(h, s * 0.16, 50),
-    "--line": hsl(h, s * 0.28, 89), "--line-2": hsl(h, s * 0.3, 93.5),
-    "--navy": hsl(h, s, 17), "--primary": hsl(h, s, 18), "--primary-ink": "#ffffff", "--primary-hover": hsl(h, s, 26),
-    "--gold": gray ? hsl(0, 0, 25) : hsl(a, as, 44), "--gold-2": gray ? hsl(0, 0, 55) : hsl(a, as, 60),
-    "--gold-soft": gray ? hsl(0, 0, 93) : hsl(a, as, 94), "--gold-ink": gray ? hsl(0, 0, 18) : hsl(a, as, 31),
+    "--bg": hsl(h, s * 0.5, 96.5), "--surface": "#ffffff", "--surface-2": hsl(h, s * 0.4, 98.3),
+    "--ink": hsl(h, Math.min(40, s * 0.9), 13), "--ink-2": hsl(h, s * 0.4, 30), "--muted": hsl(h, s * 0.22, 47),
+    "--line": hsl(h, s * 0.4, 90), "--line-2": hsl(h, s * 0.4, 94.5),
+    "--accent": gray ? hsl(0, 0, 20) : hsl(a, as, 38), "--accent-2": gray ? hsl(0, 0, 45) : hsl(a, as, 52),
+    "--accent-soft": gray ? hsl(0, 0, 93) : hsl(a, as, 94), "--accent-ink": gray ? hsl(0, 0, 15) : hsl(a, as, 28),
+    "--primary": gray ? hsl(0, 0, 15) : hsl(a, as, 38), "--primary-ink": "#ffffff", "--primary-hover": gray ? hsl(0, 0, 28) : hsl(a, as, 30),
     "--mark": gray ? hsl(50, 90, 80) : hsl(a, Math.max(as, 60), 84),
-    "--side": hsl(h, s, 15), "--side-2": hsl(h, s, 10.5), "color-scheme": "light",
+    "--side": "#ffffff", "--side-2": "#ffffff", "color-scheme": "light",
   };
   const bg = p.black ? "#000000" : hsl(h, s * 0.5, 7), sf = p.black ? hsl(h, 0, 7) : hsl(h, s * 0.42, 11);
   return {
     "--bg": bg, "--surface": sf, "--surface-2": p.black ? hsl(0, 0, 4.5) : hsl(h, s * 0.42, 9),
-    "--ink": hsl(h, s * 0.3, 93), "--ink-2": hsl(h, s * 0.25, 80), "--muted": hsl(h, s * 0.2, 60),
+    "--ink": hsl(h, s * 0.3, 93), "--ink-2": hsl(h, s * 0.25, 80), "--muted": hsl(h, s * 0.2, 62),
     "--line": p.black ? hsl(0, 0, 16) : hsl(h, s * 0.4, 19), "--line-2": p.black ? hsl(0, 0, 11) : hsl(h, s * 0.4, 15),
-    "--navy": hsl(h, s, 17),
-    "--gold": gray ? hsl(0, 0, 80) : hsl(a, as, 64), "--gold-2": gray ? hsl(0, 0, 90) : hsl(a, as, 76),
-    "--gold-soft": gray ? hsl(0, 0, 100, 0.1) : hsl(a, as, 64, 0.13), "--gold-ink": gray ? hsl(0, 0, 88) : hsl(a, as, 72),
-    "--primary": gray ? hsl(0, 0, 92) : `linear-gradient(135deg, ${hsl(a, as, 76)}, ${hsl(a, as, 54)})`,
-    "--primary-ink": hsl(h, s, 9), "--primary-hover": gray ? hsl(0, 0, 100) : `linear-gradient(135deg, ${hsl(a, as, 82)}, ${hsl(a, as, 60)})`,
+    "--accent": gray ? hsl(0, 0, 80) : hsl(a, as, 62), "--accent-2": gray ? hsl(0, 0, 90) : hsl(a, as, 72),
+    "--accent-soft": gray ? hsl(0, 0, 100, 0.1) : hsl(a, as, 62, 0.14), "--accent-ink": gray ? hsl(0, 0, 88) : hsl(a, as, 74),
+    "--primary": gray ? hsl(0, 0, 92) : hsl(a, as, 44), "--primary-ink": gray ? hsl(h, s, 9) : "#ffffff", "--primary-hover": gray ? hsl(0, 0, 100) : hsl(a, as, 52),
     "--mark": gray ? hsl(50, 90, 60, 0.35) : hsl(a, as, 70, 0.35),
-    "--side": p.black ? "#050505" : hsl(h, s * 0.6, 9), "--side-2": p.black ? "#000000" : hsl(h, s * 0.6, 6),
+    "--side": p.black ? "#050505" : hsl(h, s * 0.6, 9), "--side-2": p.black ? "#000000" : hsl(h, s * 0.6, 9),
     "--shadow-sm": "none", "--shadow": "0 1px 0 rgba(255,255,255,.02) inset, 0 10px 30px -16px rgba(0,0,0,.6)", "color-scheme": "dark",
   };
 }
@@ -210,14 +205,14 @@ function paletteCSS(k) {
 }
 // fonts: the device's own fonts, plus Arabic web fonts (Google Fonts, downloaded once when chosen)
 const FONTS = [
-  { k: "", t: "خط النظام", f: `"Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, "Noto Sans Arabic", Tahoma, sans-serif` },
+  { k: "", t: "Noto Kufi (الافتراضي)", f: `"Noto Kufi Arabic", "Segoe UI", Tahoma, sans-serif` },
+  { k: "system", t: "خط النظام", f: `"Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, "Noto Sans Arabic", Tahoma, sans-serif` },
   { k: "tahoma", t: "Tahoma", f: `Tahoma, "Segoe UI", sans-serif` },
   { k: "naskh", t: "نسخ تقليدي", f: `"Noto Naskh Arabic", "Traditional Arabic", "Simplified Arabic", "Times New Roman", serif` },
   { k: "cairo", t: "Cairo", g: "Cairo:wght@400;600;700" },
   { k: "tajawal", t: "Tajawal", g: "Tajawal:wght@400;500;700" },
   { k: "almarai", t: "Almarai", g: "Almarai:wght@400;700" },
   { k: "plex", t: "IBM Plex", g: "IBM+Plex+Sans+Arabic:wght@400;500;600;700", n: "IBM Plex Sans Arabic" },
-  { k: "kufi", t: "Noto Kufi", g: "Noto+Kufi+Arabic:wght@400;600;700", n: "Noto Kufi Arabic" },
   { k: "readex", t: "Readex Pro", g: "Readex+Pro:wght@400;600;700", n: "Readex Pro" },
   { k: "changa", t: "Changa", g: "Changa:wght@400;600;700" },
   { k: "messiri", t: "El Messiri", g: "El+Messiri:wght@400;600;700", n: "El Messiri" },
@@ -486,7 +481,7 @@ function modal(html) {
 function closeModal() { $("#modal").classList.add("hide"); }
 
 function showNotes(rel) {
-  modal(`<div class="row"><span class="chip-ic" style="width:42px;height:42px;border-radius:13px;display:flex;align-items:center;justify-content:center;background:var(--gold-soft);color:var(--gold-ink)">${ic("sparkles", "lg")}</span>
+  modal(`<div class="row"><span class="chip-ic" style="width:42px;height:42px;border-radius:13px;display:flex;align-items:center;justify-content:center;background:var(--gold-soft);color:var(--accent-ink)">${ic("sparkles", "lg")}</span>
     <div><div class="eyebrow">الإصدار ${esc(rel.version)}</div><h2 style="font-size:19px">ما الجديد</h2></div></div>
     <div style="margin:16px 0">${rel.notes ? md(rel.notes) : '<p class="muted">لا توجد ملاحظات لهذا الإصدار.</p>'}</div>
     <div class="row"><span class="spacer"></span><button class="btn ghost" data-close>إغلاق</button><button class="btn gold" id="m-upd">${ic("download")}تحديث الآن</button></div>`);
@@ -542,7 +537,7 @@ function notifRow(n) {
 
 // home summary cards: each one opens its own section
 const statLink = (view, icon, tone, n, label) =>
-  `<a class="stat link" data-go="${view}" role="button" tabindex="0" aria-label="${esc(label)}: ${esc(String(n))}"><div class="ic ${tone}">${ic(icon, "lg")}</div><div><b>${n}</b><span>${label}</span></div><span class="go">${ic("chevron")}</span></a>`;
+  `<a class="stat link solid tone-${tone}" data-go="${view}" role="button" tabindex="0" aria-label="${esc(label)}: ${esc(String(n))}"><div class="ic">${ic(icon, "lg")}</div><div><b>${n}</b><span>${label}</span></div><span class="go">${ic("chevron")}</span></a>`;
 
 document.addEventListener("keydown", (e) => {
   const el = e.target.closest?.(".stat.link");
@@ -555,10 +550,10 @@ const gpaCards = () => {
   const gv = g ? `${g.value.toLocaleString("en", { maximumFractionDigits: 2 })}${g.scale ? `<small> / ${g.scale}</small>` : ""}` : "—";
   const gsub = g ? (g.source === "manual" ? "المعدل التراكمي (أدخلتَه أنت)" : "المعدل التراكمي (من ملفك في المودل)") : "المعدل التراكمي";
   return `<div class="stats gpa-stats">
-    <div class="stat"><div class="ic">${ic("cap", "lg")}</div><div><b dir="ltr" class="gpa-v">${gv}</b><span>${gsub}</span>
+    <div class="stat solid tone-green"><div class="ic">${ic("cap", "lg")}</div><div><b dir="ltr" class="gpa-v">${gv}</b><span>${gsub}</span>
       ${g ? "" : `<span class="gpa-hint">لا يخزّنه المودل غالباً؛ أدخله من كشف درجاتك</span>`}</div>
       <button class="btn sm ghost gpa-edit" data-gpa-edit>${ic("pencil")}${g?.source === "manual" ? "تعديل" : g ? "تصحيح" : "إدخاله"}</button></div>
-    ${a ? `<div class="stat"><div class="ic green">${ic("gauge", "lg")}</div><div><b dir="ltr" class="gpa-v">${a.percent.toLocaleString("en", { maximumFractionDigits: 1 })}%</b><span>متوسط درجات موادك الحالية (${a.courses} ${a.courses > 10 ? "مادة" : "مواد"} في المودل)</span></div></div>` : ""}
+    ${a ? `<div class="stat solid tone-violet"><div class="ic">${ic("gauge", "lg")}</div><div><b dir="ltr" class="gpa-v">${a.percent.toLocaleString("en", { maximumFractionDigits: 1 })}%</b><span>متوسط درجات موادك الحالية (${a.courses} ${a.courses > 10 ? "مادة" : "مواد"} في المودل)</span></div></div>` : ""}
   </div>`;
 };
 
@@ -577,6 +572,11 @@ document.addEventListener("click", (e) => {
   $("#gpa-rm").addEventListener("click", () => send(0));
 });
 
+// every course keeps its own colour everywhere (picked from its id), so it is recognisable at a glance
+const TONES = ["blue", "violet", "teal", "green", "amber", "pink", "red"];
+const courseToneByName = (n) => courseTone((S.courses || []).find((c) => c.name === n) || { name: n });
+const courseTone = (c) => TONES[Math.abs(+c.id || [...String(c.name || "")].reduce((a, ch) => a + ch.charCodeAt(0), 0)) % TONES.length];
+
 views.home = () => {
   const up = upcoming();
   const pending = (S.assignments || []).filter((a) => a.status !== "submitted" && a.due > S.now).length;
@@ -585,21 +585,21 @@ views.home = () => {
   const first = (S.fullName || "").split(" ")[0];
   return head(`${greet}${first ? "، " + esc(first) : ""}`, "هذه نظرة سريعة على دراستك اليوم", "", dateOnly(S.now)) + `
   <div class="stats">
-    ${statLink("courses", "book", "", (S.courses || []).length, "مادة دراسية")}
-    ${statLink("assignments", "tasks", "red", pending, "واجب بانتظار التسليم")}
-    ${statLink("search", "search", "blue", S.index.docs.toLocaleString("en"), "ملف قابل للبحث")}
-    ${statLink("notifications", "bell", "green", S.newNotif || 0, "إشعار جديد")}
+    ${statLink("courses", "book", "blue", (S.courses || []).length, "مادة دراسية")}
+    ${statLink("assignments", "tasks", "amber", pending, "واجب بانتظار التسليم")}
+    ${statLink("search", "search", "teal", S.index.docs.toLocaleString("en"), "ملف قابل للبحث")}
+    ${statLink("notifications", "bell", "pink", S.newNotif || 0, "إشعار جديد")}
   </div>
   ${gpaCards()}
   ${pinnedCard()}
-  ${(S.links || []).length ? `<div class="card" style="margin-bottom:20px">${cardHead("link", "روابطي", `<a data-go="links" class="small">تعديل</a>`)}
+  ${(S.links || []).length ? `<div class="card" style="margin-bottom:20px">${cardHead("link", "روابطي", `<a data-go="links" class="small">تعديل</a>`, "blue")}
     <div class="quick-links">${S.links.map(qlink).join("")}</div></div>` : ""}
   <div class="grid g2">
-    <div class="card">${cardHead("calendar", "المواعيد القادمة", up.length > 6 ? `<a data-go="assignments" class="small">عرض الكل</a>` : "")}
+    <div class="card">${cardHead("calendar", "المواعيد القادمة", up.length > 6 ? `<a data-go="assignments" class="small">عرض الكل</a>` : "", "amber")}
       <div class="list">${up.slice(0, 6).map(deadlineRow).join("") || empty("check-circle", "لا توجد مواعيد قادمة. استمتع بوقتك")}</div></div>
-    <div class="card">${cardHead("bell", "آخر الإشعارات", (S.notifications || []).length > 5 ? `<a data-go="notifications" class="small">عرض الكل</a>` : "")}
+    <div class="card">${cardHead("bell", "آخر الإشعارات", (S.notifications || []).length > 5 ? `<a data-go="notifications" class="small">عرض الكل</a>` : "", "pink")}
       <div class="list">${(S.notifications || []).slice(0, 5).map(notifRow).join("") || empty("bell", "لا توجد إشعارات")}</div></div>
-    <div class="card span-all">${cardHead("inbox", "وصل حديثاً من المودل")}
+    <div class="card span-all">${cardHead("inbox", "وصل حديثاً من المودل", "", "teal")}
       <div class="list">${(S.recent || []).slice(0, 8).map((f) => fileRow({ path: f.localPath, name: f.name, ext: "." + f.name.split(".").pop(), course: f.course, category: f.category, mtime: f.downloaded, size: f.size }, { showCourse: true })).join("") || empty("inbox", "لم يتم تنزيل ملفات بعد")}</div></div>
   </div>`;
 };
@@ -613,7 +613,7 @@ views.courses = () => {
   return head("المواد", `${list.length} مادة في هذا الفصل`) + `
   <div class="grid g3">${list.map((c) => `
     <div class="card course-card" data-course="${c.id}">
-      <div class="cic">${ic("book")}</div>
+      <div class="cic tone-${courseTone(c)}">${ic("book")}</div>
       <div class="cname">${esc(c.name)}</div>
       <div class="muted small" dir="ltr" style="text-align:right">${esc(c.shortName)}</div>
       <div style="margin-top:14px">${pend[c.id] ? `<span class="pill red">${ic("clock")}${pend[c.id]} واجب مطلوب</span>` : `<span class="pill green">${ic("check")}لا واجبات معلّقة</span>`}</div>
@@ -779,10 +779,10 @@ views.videos = (v) => {
         ? `<button class="btn" data-vstopall="1">${ic("pause")}إيقاف الكل</button><button class="btn danger" data-vcancelall="1">${ic("x")}إلغاء الكل</button>`
         : waiting ? `<button class="btn primary" id="v-all">${ic("download")}تنزيل الكل (${waiting})</button>` : "")) + `
     <div class="stats vid-stats">
-      <div class="stat"><div class="ic">${ic("video", "lg")}</div><div><b>${visible.length}</b><span>فيديو وملف في موادك</span></div></div>
-      <div class="stat"><div class="ic green">${ic("check", "lg")}</div><div><b>${done.length}</b><span>على جهازك${total ? ` · <span dir="ltr">${esc(size(total))}</span>` : ""}</span></div></div>
-      <div class="stat"><div class="ic violet">${ic("play", "lg")}</div><div><b>${links.filter((i) => !i.watched).length}</b><span>من يوتيوب وغيره لم تشاهدها</span></div></div>
-      <div class="stat"><div class="ic blue">${ic("download", "lg")}</div><div><b>${waiting}</b><span>لم يُنزّل بعد</span></div></div>
+      <div class="stat solid tone-violet"><div class="ic">${ic("video", "lg")}</div><div><b>${visible.length}</b><span>فيديو وملف في موادك</span></div></div>
+      <div class="stat solid tone-green"><div class="ic">${ic("check", "lg")}</div><div><b>${done.length}</b><span>على جهازك${total ? ` · <span dir="ltr">${esc(size(total))}</span>` : ""}</span></div></div>
+      <div class="stat solid tone-blue"><div class="ic">${ic("play", "lg")}</div><div><b>${links.filter((i) => !i.watched).length}</b><span>من يوتيوب وغيره لم تشاهدها</span></div></div>
+      <div class="stat solid tone-amber"><div class="ic">${ic("download", "lg")}</div><div><b>${waiting}</b><span>لم يُنزّل بعد</span></div></div>
     </div>
     <div class="card vid-mode">
       <div><b>طريقة الجلب</b><p class="hint" style="margin:2px 0 0">${mode === "auto" ? "كل فيديو جديد (من المودل أو Google Drive) ينزل تلقائياً بعد المحاضرات والملفات" : mode === "manual" ? "يظهر الفيديو الجديد هنا، وتنزّله أنت عند الحاجة" : "لا يبحث البرنامج عن الفيديوهات"}</p></div>
@@ -807,7 +807,7 @@ views.videos = (v) => {
       const extra = `<div class="row" style="gap:8px">${busy ? `<span class="pill blue">${ic("download")}${busy} قيد التنزيل</span>` : ""}${get.length ? `<button class="btn sm primary" data-vgetall="${esc(get.join(","))}" data-course-name="${esc(course)}" title="تنزيل كل ما لم يُنزّل من هذه المادة">${ic("download")}تنزيل الكل (${get.length})</button>` : ""}<span class="pill gray">${list.length}</span></div>`;
       const open = words.length > 0 || !vidFold.has(course); // searching always shows the matches
       return `<div class="card vid-card ${open ? "" : "folded"}" style="margin-bottom:16px"><div class="card-head vid-ch" data-vtoggle="${esc(course)}" role="button" tabindex="0" aria-expanded="${open}" title="${open ? "طيّ" : "فتح"} فيديوهات المادة">
-        <h2><span class="chip-ic">${ic("book")}</span>${esc(course)}</h2>${extra}<span class="vch">${ic("chev-down")}</span></div>${open ? b : ""}</div>`;
+        <h2><span class="chip-ic c-${courseToneByName(course)}">${ic("book")}</span>${esc(course)}</h2>${extra}<span class="vch">${ic("chev-down")}</span></div>${open ? b : ""}</div>`;
     }).join("")
       || `<div class="card">${empty("video", mode === "off" ? "جلب الفيديوهات متوقف. اختر «تلقائي» أو «يدوي»" : words.length ? `لا توجد فيديوهات تطابق «${esc(vidQuery)}»` : items.length ? "لا شيء هنا" : "لم يُعثر على فيديوهات بعد")}
         ${mode !== "off" && !items.length ? `<p class="hint" style="text-align:center;max-width:520px;margin:0 auto 6px">يبحث البرنامج في كل مادة عن ملفات الفيديو وروابط يوتيوب وGoogle Drive وZoom. إذا كان الدكتور يرسل الروابط في مجموعة واتساب أو تيليجرام، أضفها بزر «إضافة رابط».</p>` : ""}</div>`}`;
@@ -946,7 +946,7 @@ const dayKey = (d) => `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`;
 const startOfDay = (d) => new Date(d.getFullYear(), d.getMonth(), d.getDate());
 const pad2 = (n) => String(n).padStart(2, "0");
 const kindOf = (k) => CAL_KINDS[k] || CAL_KINDS.other;
-const kindColor = (k) => { const c = kindOf(k).c; return c === "gray" ? "var(--muted)" : c === "gold" ? "var(--gold-ink)" : `var(--${c})`; };
+const kindColor = (k) => { const c = kindOf(k).c; return c === "gray" ? "var(--muted)" : c === "gold" ? "var(--accent-ink)" : `var(--${c})`; };
 
 let calIndex = [];
 let CAL = null, calView = null, calMonth = null, calSel = null, calOff = new Set();
@@ -1505,7 +1505,7 @@ const LINK_KINDS = {
 };
 function linkIc(kind, size = "") {
   const [i, c] = LINK_KINDS[kind] || LINK_KINDS.other;
-  const fg = c === "gray" ? "var(--muted)" : c === "gold" ? "var(--gold-ink)" : `var(--${c})`;
+  const fg = c === "gray" ? "var(--muted)" : c === "gold" ? "var(--accent-ink)" : `var(--${c})`;
   const bg = c === "gray" ? "var(--surface-2)" : `var(--${c}-soft)`;
   return `<div class="kind-ic" style="background:${bg};color:${fg}">${ic(i, size)}</div>`;
 }
@@ -1687,12 +1687,12 @@ views.settings = (v) => {
       <div class="look-label">الألوان</div>
       <div class="swatches" id="s-pal">${PALETTES.map((p) => {
         const dk = p.dark || darkNow;
-        const c = p.k ? paletteVars(p, dk) : dk ? { "--bg": "#0a0d19", "--surface": "#121629", "--gold": "#d7b266", "--side": "#0d1129", "--line": "#222842", "--ink": "#eceaf3" }
-          : { "--bg": "#f5f3ee", "--surface": "#ffffff", "--gold": "#b88a36", "--side": "#121a3c", "--line": "#e9e5dc", "--ink": "#151a2e" };
+        const c = p.k ? paletteVars(p, dk) : dk ? { "--bg": "#0a1020", "--surface": "#121a2e", "--accent": "#38c5e3", "--side": "#0d1426", "--line": "#222d47", "--ink": "#eaf0fb" }
+          : { "--bg": "#f3f6fb", "--surface": "#ffffff", "--accent": "#0891b2", "--side": "#ffffff", "--line": "#e3e9f2", "--ink": "#0f1b33" };
         const g = (k) => c[k];
         return `<button class="swatch ${look.palette === p.k ? "on" : ""}" data-pal="${p.k}" title="${esc(p.d || p.t)}">
           <span class="sw-prev" style="background:${g("--bg")}"><i style="background:${g("--side")}"></i>
-            <span class="sw-card" style="background:${g("--surface")};border-color:${g("--line")}"><b style="background:${g("--gold")}"></b><u style="background:${g("--ink")}"></u><u style="background:${g("--line")}"></u></span></span>
+            <span class="sw-card" style="background:${g("--surface")};border-color:${g("--line")}"><b style="background:${g("--accent")}"></b><u style="background:${g("--ink")}"></u><u style="background:${g("--line")}"></u></span></span>
           <span class="sw-name">${esc(p.t)}${p.dark ? `<small>داكن</small>` : ""}</span>${look.palette === p.k ? `<span class="sw-check">${ic("check")}</span>` : ""}</button>`;
       }).join("")}</div>
       <div class="look-label">الخط</div>

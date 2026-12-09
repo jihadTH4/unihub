@@ -85,6 +85,11 @@ func newServer(port int) http.Handler {
 			w.Header().Set("Content-Type", "text/css; charset=utf-8")
 		case ".svg":
 			w.Header().Set("Content-Type", "image/svg+xml")
+		case ".woff":
+			w.Header().Set("Content-Type", "font/woff")
+			w.Header().Set("Cache-Control", "public, max-age=86400")
+			w.Write(b)
+			return
 		}
 		w.Header().Set("Cache-Control", "no-store")
 		w.Write(b)

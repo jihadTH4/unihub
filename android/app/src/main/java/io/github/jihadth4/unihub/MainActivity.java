@@ -128,10 +128,10 @@ public class MainActivity extends Activity {
 
     private void buildUi() {
         FrameLayout root = new FrameLayout(this);
-        root.setBackgroundColor(Color.parseColor("#121A3C"));
+        root.setBackgroundColor(Color.parseColor("#F3F6FB"));
 
         web = new WebView(this);
-        web.setBackgroundColor(Color.parseColor("#121A3C"));
+        web.setBackgroundColor(Color.parseColor("#F3F6FB"));
         WebSettings s = web.getSettings();
         s.setJavaScriptEnabled(true);
         s.setDomStorageEnabled(true);
@@ -195,7 +195,7 @@ public class MainActivity extends Activity {
         splash = new LinearLayout(this);
         splash.setOrientation(LinearLayout.VERTICAL);
         splash.setGravity(Gravity.CENTER);
-        splash.setBackgroundColor(Color.parseColor("#121A3C"));
+        splash.setBackgroundColor(Color.parseColor("#0891B2"));
         ImageView logo = new ImageView(this);
         logo.setImageResource(R.mipmap.ic_launcher);
         splash.addView(logo, new LinearLayout.LayoutParams(dp(96), dp(96)));
@@ -207,7 +207,7 @@ public class MainActivity extends Activity {
         name.setPadding(0, dp(18), 0, dp(6));
         splash.addView(name);
         splashText = new TextView(this);
-        splashText.setTextColor(Color.parseColor("#CDB27A"));
+        splashText.setTextColor(Color.parseColor("#FFFFFF"));
         splashText.setTextSize(14);
         splashText.setGravity(Gravity.CENTER);
         splashText.setPadding(dp(32), 0, dp(32), dp(18));
