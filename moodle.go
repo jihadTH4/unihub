@@ -46,6 +46,42 @@ type MoodleError struct {
 
 func (e *MoodleError) Error() string { return e.Message + " (" + e.Code + ")" }
 
+// errBadLogin: Moodle rejected the username/password.
+var errBadLogin = errors.New("اسم المستخدم أو كلمة المرور غير صحيحة")
+
+// isAuthErr reports that Moodle no longer accepts the saved token (expired, revoked, reset).
+func isAuthErr(err error) bool {
+	var me *MoodleError
+	if !errors.As(err, &me) {
+		return false
+	}
+	switch me.Code {
+	case "invalidtoken", "invalidtimedtoken", "tokenexpired":
+		return true
+	}
+	return false
+}
+
+// renewLogin gets a fresh token with the saved password after Moodle expired the old one.
+// orig is the error to report when renewal is not possible (no saved password).
+func renewLogin(c Config, orig error) (Config, error) {
+	if c.Pass == "" || c.Username == "" || c.MoodleURL == "" {
+		return c, orig
+	}
+	tok, err := GetToken(c.MoodleURL, c.Username, c.Pass)
+	if err != nil {
+		if errors.Is(err, errBadLogin) {
+			// password changed: stop trying (repeated wrong passwords can lock the account)
+			updateConfig(func(x *Config) { x.Pass = "" })
+			return c, &MoodleError{Code: "invalidtoken", Message: "تغيّرت كلمة المرور أو انتهت صلاحية الدخول، سجّل الدخول من جديد في الإعدادات"}
+		}
+		return c, err
+	}
+	updateConfig(func(x *Config) { x.Token = tok })
+	c.Token = tok
+	return c, nil
+}
+
 // GetToken logs in with username/password through the mobile app service.
 func GetToken(base, username, password string) (string, error) {
 	form := url.Values{"username": {username}, "password": {password}, "service": {"moodle_mobile_app"}}
@@ -66,7 +102,7 @@ func GetToken(base, username, password string) (string, error) {
 	if r.Token == "" {
 		switch r.ErrorCode {
 		case "invalidlogin":
-			return "", errors.New("اسم المستخدم أو كلمة المرور غير صحيحة")
+			return "", errBadLogin
 		case "enablewsdescription", "servicenotavailable":
 			return "", errors.New("الجامعة لم تفعّل خدمة تطبيق المودل. استخدم خيار (الدخول بالتوكن)")
 		case "sitepolicynotagreed":

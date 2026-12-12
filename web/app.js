@@ -439,7 +439,7 @@ function renderBanners() {
     const net = S.offlineErr;
     b.push(`<div class="banner ${net ? "net" : "warn"}"><div class="b-ic">${ic(net ? "wifi-off" : "alert")}</div><div class="b-txt"><b>${net ? "لا يوجد اتصال بالإنترنت" : "تعذّرت المزامنة"}</b>
       <span>${esc(S.lastError)}</span>${net ? `<span class="b-sub">ملفاتك وبحثك وواجباتك المحفوظة تعمل كالمعتاد${S.lastSync ? "، وآخر مزامنة ناجحة " + esc(ago(S.lastSync)) : ""}. ستتم المزامنة تلقائياً عند عودة الاتصال.</span>` : ""}</div>
-      <button class="btn sm ghost" id="bn-sync">${ic("refresh")}إعادة المحاولة</button></div>`);
+      ${S.authErr ? `<button class="btn sm gold" id="bn-relogin">${ic("link")}تسجيل الدخول من جديد</button>` : `<button class="btn sm ghost" id="bn-sync">${ic("refresh")}إعادة المحاولة</button>`}</div>`);
   }
   if (S.canInstall && !S.installed && !S.hideInstall) {
     b.push(`<div class="banner"><div class="b-ic">${ic("install")}</div><div class="b-txt"><b>ثبّت البرنامج على جهازك</b>
@@ -452,6 +452,7 @@ function renderBanners() {
     box.dataset.html = html;
     box.innerHTML = html;
     $("#bn-upd")?.addEventListener("click", startUpdate);
+    $("#bn-relogin")?.addEventListener("click", () => go("setup"));
     $("#bn-sync")?.addEventListener("click", async () => { await api("/api/sync", {}); toast("بدأت المزامنة مع المودل", "refresh"); setTimeout(refresh, 800); });
     $("#bn-notes")?.addEventListener("click", () => showNotes(S.update.available));
     $("#bn-later")?.addEventListener("click", () => {
@@ -1279,10 +1280,11 @@ views.setup = (v) => {
     <div class="hint">انسخه من شريط العنوان في المتصفح وأنت داخل المودل (يكفي أول جزء منه).</div>
     <div id="pw-box">
       <label class="f">اسم المستخدم (الرقم الجامعي)</label>
-      <input id="u-user" class="in" dir="ltr" autocomplete="username">
+      <input id="u-user" class="in" dir="ltr" autocomplete="username" value="${esc(S.username || "")}">
       <label class="f">كلمة المرور</label>
       <input id="u-pass" class="in" type="password" dir="ltr" autocomplete="current-password">
-      <div class="hint row">${ic("lock")}<span>كلمة المرور لا تُحفظ أبداً. تُستخدم مرة واحدة للحصول على مفتاح دخول مشفّر على جهازك.</span></div>
+      ${S.canSavePass ? `<label class="toggle" style="margin-top:12px"><span class="t"><b>تذكّرني على هذا الجهاز</b><span>تُحفظ كلمة المرور مشفّرة بمفتاح حساب ويندوز فقط، ليجدّد البرنامج الدخول تلقائياً عندما ينتهي مفتاح المودل فتستمر المزامنة بدون أن تسجّل الدخول من جديد.</span></span><span class="switch"><input type="checkbox" id="u-remember" checked><i></i></span></label>`
+        : `<div class="hint row">${ic("lock")}<span>كلمة المرور لا تُحفظ أبداً. تُستخدم مرة واحدة للحصول على مفتاح دخول مشفّر على جهازك.</span></div>`}
     </div>
     <div id="tok-box" class="hide">
       <label class="f">مفتاح الدخول (Token)</label>
@@ -1315,6 +1317,7 @@ views.setup = (v) => {
       const r = await api("/api/login", {
         url: $("#u-url").value, username: tokMode ? "" : $("#u-user").value,
         password: tokMode ? "" : $("#u-pass").value, token: tokMode ? $("#u-token").value : "",
+        remember: !tokMode && !!$("#u-remember")?.checked,
       });
       toast(`تم الربط بنجاح يا ${r.fullName}. بدأ تنزيل المحاضرات`);
       await refresh();

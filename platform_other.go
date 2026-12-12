@@ -33,6 +33,7 @@ func getAutostart() bool         { return false }
 func setAutostartPath(exe string) error { return nil }
 func protectSecret(s string) string     { return s }
 func unprotectSecret(s string) string   { return s }
+func canSavePass() bool                 { return false }
 func installDir() string {
 	if d := os.Getenv("UNIHUB_INSTALL_DIR"); d != "" {
 		return d

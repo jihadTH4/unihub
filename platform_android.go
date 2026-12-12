@@ -47,6 +47,7 @@ func getAutostart() bool                          { return true } // the app res
 func setAutostartPath(exe string) error           { return nil }
 func protectSecret(s string) string               { return s } // the data folder is private to the app
 func unprotectSecret(s string) string             { return s }
+func canSavePass() bool                           { return false }
 func installDir() string                          { return "" }
 func canInstall() bool                            { return false }
 func createShortcuts(target string) error         { return nil }

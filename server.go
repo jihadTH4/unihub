@@ -136,6 +136,9 @@ func newServer(port int) http.Handler {
 			"gradeAvg":      st.GradeAvg,
 			"lastError":     st.LastError,
 			"offlineErr":    st.OfflineErr,
+			"authErr":       st.AuthErr,
+			"canSavePass":   canSavePass(),
+			"savedPass":     c.Pass != "",
 			"recent":        recent,
 			"sync":          getStatus(),
 			"index":         indexer.Status(),
@@ -172,7 +175,10 @@ func newServer(port int) http.Handler {
 	})
 
 	mux.HandleFunc("/api/login", func(w http.ResponseWriter, r *http.Request) {
-		var req struct{ URL, Username, Password, Token string }
+		var req struct {
+			URL, Username, Password, Token string
+			Remember                       bool
+		}
 		if readBody(r, &req) != nil {
 			writeErr(w, 400, "طلب غير صالح")
 			return
@@ -205,6 +211,11 @@ func newServer(port int) http.Handler {
 			}
 			c.MoodleURL, c.Token, c.UserID, c.FullName, c.SiteName = base, token, info.UserID, info.FullName, info.SiteName
 			c.Username = info.Username
+			// keep the password (encrypted) only when the user agreed and it can really be encrypted
+			c.Pass = ""
+			if req.Remember && strings.TrimSpace(req.Token) == "" && canSavePass() {
+				c.Pass = req.Password
+			}
 		})
 		saveState()
 		go runSync()
@@ -212,7 +223,7 @@ func newServer(port int) http.Handler {
 	})
 
 	mux.HandleFunc("/api/logout", func(w http.ResponseWriter, r *http.Request) {
-		updateConfig(func(c *Config) { c.Token = "" })
+		updateConfig(func(c *Config) { c.Token, c.Pass = "", "" })
 		writeJSON(w, map[string]any{"ok": true})
 	})
 

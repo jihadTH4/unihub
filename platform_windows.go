@@ -165,6 +165,9 @@ func protectSecret(s string) string {
 	return "dpapi:" + base64.StdEncoding.EncodeToString(b)
 }
 
+// canSavePass: a password may be kept only where it can really be encrypted.
+func canSavePass() bool { return strings.HasPrefix(protectSecret("x"), "dpapi:") }
+
 func unprotectSecret(s string) string {
 	if !strings.HasPrefix(s, "dpapi:") {
 		return s

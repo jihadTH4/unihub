@@ -7,11 +7,13 @@ import (
 	"sync"
 )
 
-// Config holds the user's settings. The Moodle password is never stored, only the token.
+// Config holds the user's settings. The Moodle password is stored only if the user agreed (Pass,
+// encrypted with the Windows user's key) so an expired token can be renewed without asking again.
 type Config struct {
 	MoodleURL     string      `json:"moodleUrl"`
 	Token         string      `json:"token"`
 	Username      string      `json:"username"`
+	Pass          string      `json:"pass,omitempty"` // opt-in, DPAPI-encrypted; renews the token when Moodle expires it
 	FullName      string      `json:"fullName"`
 	SiteName      string      `json:"siteName"`
 	UserID        int         `json:"userId"`
@@ -88,6 +90,7 @@ func loadConfig() {
 	}
 	cfg.Token = unprotectSecret(cfg.Token)
 	cfg.GHToken = unprotectSecret(cfg.GHToken)
+	cfg.Pass = unprotectSecret(cfg.Pass)
 	if cfg.RootDir == "" {
 		cfg.RootDir = defaultRootDir()
 	}
@@ -103,6 +106,7 @@ func saveConfig() error {
 	// secrets are encrypted with the Windows user's key (DPAPI) before touching the disk
 	c.Token = protectSecret(c.Token)
 	c.GHToken = protectSecret(c.GHToken)
+	c.Pass = protectSecret(c.Pass)
 	b, _ := json.MarshalIndent(c, "", "  ")
 	return writeFileAtomic(filepath.Join(dataDir, "config.json"), b)
 }

@@ -92,6 +92,7 @@ type State struct {
 	GradeAvg      *GradeAvg               `json:"gradeAvg,omitempty"`
 	LastError     string                  `json:"lastError"`
 	OfflineErr    bool                    `json:"offlineErr,omitempty"` // the last error was a connection problem
+	AuthErr       bool                    `json:"authErr,omitempty"`    // Moodle rejected the token and it could not be renewed: log in again
 	FirstSyncDone bool                    `json:"firstSyncDone"`
 	Videos        map[string]*VideoRec    `json:"videos"`
 	Calendar      []CalItem               `json:"calendar"`
@@ -282,9 +283,19 @@ func runSync() error {
 	defer setStatus(func(s *SyncStatus) { s.Running = false; s.Phase = "" })
 
 	err := doSync(c)
+	if isAuthErr(err) {
+		// the token expired or was revoked: renew it with the saved password (if any) and go on
+		if nc, rerr := renewLogin(c, err); rerr == nil {
+			c = nc
+			err = doSync(c)
+		} else {
+			err = rerr
+		}
+	}
 	afterSyncVideos(c)
 	stMu.Lock()
 	st.LastSync = time.Now().Unix()
+	st.AuthErr = isAuthErr(err)
 	if err != nil {
 		st.LastError = friendly(err)
 		st.OfflineErr = isNetErr(err)
