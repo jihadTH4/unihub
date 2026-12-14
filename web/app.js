@@ -625,6 +625,7 @@ views.course = (v) => {
   v.innerHTML = empty("refresh", "جارٍ التحميل…");
   api("/api/course?id=" + params.id).then((d) => {
     const c = d.course;
+    d.files = d.files || [];
     const cats = ["الكل", "محاضرات", "فيديوهات المحاضرات", "واجبات", "امتحانات", "ملفات أخرى"].filter((t, i) => i !== 2 || d.files.some((f) => f.category === t));
     const tab = params.tab || "الكل";
     const catOf = (f) => f.category || "ملفات أخرى";

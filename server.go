@@ -403,7 +403,11 @@ func newServer(port int) http.Handler {
 			writeErr(w, 404, "المادة غير موجودة")
 			return
 		}
-		writeJSON(w, map[string]any{"course": course, "files": indexer.FilesUnder(course.Folder), "assignments": assigns})
+		files := indexer.FilesUnder(course.Folder)
+		if files == nil {
+			files = []SearchHit{} // an empty course must be [] not null, or the page breaks
+		}
+		writeJSON(w, map[string]any{"course": course, "files": files, "assignments": assigns})
 	})
 
 	mux.HandleFunc("/api/folder-files", func(w http.ResponseWriter, r *http.Request) {
