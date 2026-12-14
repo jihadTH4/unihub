@@ -130,6 +130,25 @@ function fileRow(f, o = {}) {
   </div>`;
 }
 
+// A JavaScript bug (TypeError…) must never show raw English text: show a clear card with retry and a copyable report.
+const isCodeErr = (e) => e instanceof TypeError || e instanceof ReferenceError || e instanceof RangeError || e instanceof SyntaxError;
+function errView(e, where) {
+  if (!isCodeErr(e)) return `<div class="empty">${ic("alert")}<div>${esc(e?.message || e)}</div></div>`;
+  window.__crash = ["UniHub " + (typeof S !== "undefined" && S ? S.version : ""), "الصفحة: " + (where || current), "الخطأ: " + (e?.message || e), String(e?.stack || "").split("\n").slice(0, 6).join("\n")].join("\n");
+  return `<div class="empty">${ic("alert")}<div><b>حدث خطأ غير متوقع في هذه الصفحة</b><br><span class="small muted">ملفاتك وبياناتك سليمة. جرّب إعادة المحاولة، وإن تكرر انسخ التفاصيل وأرسلها لمطوّر البرنامج.</span></div>
+    <div class="row wrap" style="justify-content:center;margin-top:14px"><button class="btn" data-crash="retry">${ic("refresh")}إعادة المحاولة</button><button class="btn ghost" data-crash="copy">${ic("copy")}نسخ تفاصيل الخطأ</button><button class="btn ghost" data-go="home">الرئيسية</button></div></div>`;
+}
+document.addEventListener("click", async (e) => {
+  const b = e.target.closest("[data-crash]");
+  if (!b) return;
+  if (b.dataset.crash === "retry") { render(true); return; }
+  try { await navigator.clipboard.writeText(window.__crash || ""); toast("تم نسخ تفاصيل الخطأ", "copy"); } catch (err) { toast("تعذّر النسخ", "alert"); }
+});
+// a bug that leaves a page stuck on «جارٍ التحميل…» turns into the same card
+for (const ev of ["error", "unhandledrejection"]) window.addEventListener(ev, (e) => {
+  const err = e.error || e.reason, v = document.getElementById("view");
+  if (v && isCodeErr(err) && /جارٍ التحميل/.test(v.textContent || "")) v.innerHTML = errView(err);
+});
 const empty = (icon, text) => `<div class="empty">${ic(icon)}<div>${text}</div></div>`;
 const head = (title, sub = "", actions = "", eyebrow = "") =>
   `<div class="page-head"><div>${eyebrow ? `<div class="eyebrow">${eyebrow}</div>` : ""}<h1>${title}</h1>${sub ? `<p>${sub}</p>` : ""}</div><div class="row wrap">${actions}</div></div>`;
@@ -378,8 +397,9 @@ function render(fresh) {
   if (!fresh && (PTR.down || Date.now() - PTR.at < 700)) return;
   const v = $("#view");
   const fn = views[current] || views.home;
-  if (fresh || !["search", "import", "settings", "setup", "course", "feedback", "links", "images", "videos", "calendar"].includes(current)) {
-    const html = fn(v, fresh);
+  if (fresh || !["search", "import", "settings", "setup", "course", "feedback", "links", "images", "videos", "calendar", "status"].includes(current)) {
+    let html;
+    try { html = fn(v, fresh); } catch (e) { v.innerHTML = errView(e); lastHTML = ""; return; }
     // the 5-second refresh rebuilds the page only when something changed (smoother on weak devices)
     if (typeof html === "string" && (fresh || html !== lastHTML)) v.innerHTML = html;
     lastHTML = typeof html === "string" ? html : "";
@@ -438,7 +458,7 @@ function renderBanners() {
   if (S.lastError && S.linked && !S.sync.running) {
     const net = S.offlineErr;
     b.push(`<div class="banner ${net ? "net" : "warn"}"><div class="b-ic">${ic(net ? "wifi-off" : "alert")}</div><div class="b-txt"><b>${net ? "لا يوجد اتصال بالإنترنت" : "تعذّرت المزامنة"}</b>
-      <span>${esc(S.lastError)}</span>${net ? `<span class="b-sub">ملفاتك وبحثك وواجباتك المحفوظة تعمل كالمعتاد${S.lastSync ? "، وآخر مزامنة ناجحة " + esc(ago(S.lastSync)) : ""}. ستتم المزامنة تلقائياً عند عودة الاتصال.</span>` : ""}</div>
+      <span>${esc(S.lastError)}</span>${S.authErr ? `<span class="b-sub">${S.tokenLogin ? "دخولك بمفتاح (Microsoft/Google) ولا يمكن تجديده تلقائياً: انسخ مفتاحاً جديداً من المودل ← الملف الشخصي ← مفاتيح الأمان." : S.savedPass ? "سجّل الدخول مرة أخرى وسيستمر تجديد الدخول تلقائياً." : "فعّل «تذكّرني» عند تسجيل الدخول ليجدّد البرنامج الدخول بنفسه مستقبلاً."}</span>` : ""}${net ? `<span class="b-sub">ملفاتك وبحثك وواجباتك المحفوظة تعمل كالمعتاد${S.lastSync ? "، وآخر مزامنة ناجحة " + esc(ago(S.lastSync)) : ""}. ستتم المزامنة تلقائياً عند عودة الاتصال.</span>` : ""}</div>
       ${S.authErr ? `<button class="btn sm gold" id="bn-relogin">${ic("link")}تسجيل الدخول من جديد</button>` : `<button class="btn sm ghost" id="bn-sync">${ic("refresh")}إعادة المحاولة</button>`}</div>`);
   }
   if (S.canInstall && !S.installed && !S.hideInstall) {
@@ -642,7 +662,19 @@ views.course = (v) => {
       <div class="row wrap" style="margin-bottom:14px"><div class="seg">${cats.map((t) => `<button class="${t === tab ? "on" : ""}" data-tab="${t}">${t} <span class="muted">${count(t)}</span></button>`).join("")}</div></div>
       <div class="card"><div class="list">${files.map((f) => fileRow(f)).join("") || empty("folder", "لا توجد ملفات هنا")}</div></div>`;
     $$("[data-tab]", v).forEach((b) => b.addEventListener("click", () => { params.tab = b.dataset.tab; views.course(v); }));
-  }).catch((e) => (v.innerHTML = empty("alert", esc(e.message))));
+  }).catch((e) => (v.innerHTML = errView(e, "course")));
+};
+
+/* ================= status ================= */
+views.status = (v) => {
+  v.innerHTML = head("حالة البرنامج", "", "", `<a data-go="settings">الإعدادات</a>`) + empty("refresh", "جارٍ التحميل…");
+  api("/api/status").then((d) => {
+    v.innerHTML = head("حالة البرنامج", "تفاصيل تساعدك على معرفة سبب أي مشكلة، ويمكنك إرسالها لمطوّر البرنامج", `<button class="btn" id="st-copy">${ic("copy")}نسخ التقرير</button>`, `<a data-go="settings">الإعدادات</a>`) +
+      `<div class="card"><div class="list">${(d.items || []).map((i) => `<div class="item"><div class="body"><div class="title">${esc(i.k)}</div><div class="meta">${esc(i.v)}</div></div></div>`).join("")}</div></div>`;
+    $("#st-copy").addEventListener("click", async () => {
+      try { await navigator.clipboard.writeText(d.text || ""); toast("تم نسخ التقرير، الصقه في الرسالة", "copy"); } catch (e) { toast("تعذّر النسخ", "alert"); }
+    });
+  }).catch((e) => (v.innerHTML = errView(e, "status")));
 };
 
 /* ================= lecture videos ================= */
@@ -1222,7 +1254,7 @@ async function doSearch() {
   const seq = ++sSeq;
   let d;
   try { d = await api(`/api/search?q=${encodeURIComponent(q)}&type=${sFilter.type}&course=${encodeURIComponent(sFilter.course)}`); }
-  catch (e) { box.innerHTML = empty("alert", esc(e.message)); return; }
+  catch (e) { box.innerHTML = errView(e); return; }
   if (seq !== sSeq) return;
   $("#s-info").textContent = `${d.total} نتيجة · ${d.ms} ملي ثانية`;
   sSel = 0;
@@ -1343,7 +1375,7 @@ views.feedback = (v) => {
 };
 
 async function loadFeedback(v) {
-  try { fbData = await api("/api/feedback"); } catch (e) { v.innerHTML = empty("alert", esc(e.message)); return; }
+  try { fbData = await api("/api/feedback"); } catch (e) { v.innerHTML = errView(e, "feedback"); return; }
   const d = fbData;
   d.outbox = d.outbox || []; d.threads = d.threads || []; d.unread = d.unread || {};
   if (!d.hasToken) { v.innerHTML = head("الملاحظات الفنية", "قناة بينك وبين صديقك لإرسال الأخطاء والاقتراحات") + fbConnectCard(d); bindConnect(v); return; }
@@ -1402,7 +1434,7 @@ async function openThread(n) {
   box.classList.remove("hide");
   box.innerHTML = empty("refresh", "جارٍ تحميل المحادثة…");
   let cs = [];
-  try { cs = (await api("/api/feedback/thread?n=" + n)).comments || []; fbData = await api("/api/feedback"); fbData.threads = fbData.threads || []; } catch (e) { box.innerHTML = empty("alert", esc(e.message)); return; }
+  try { cs = (await api("/api/feedback/thread?n=" + n)).comments || []; fbData = await api("/api/feedback"); fbData.threads = fbData.threads || []; } catch (e) { box.innerHTML = errView(e); return; }
   $("#th-" + n)?.classList.remove("unread");
   const me = fbData.login;
   const bubble = (who, av, when, body) => `<div class="bubble ${who === me ? "me" : ""}">${avatar(who, av)}<div class="bb"><div class="who" dir="auto">@${esc(who)} · ${esc(ago(when))}</div>${md(body)}</div></div>`;
@@ -1670,14 +1702,16 @@ views.settings = (v) => {
         <div><b>${S.lastSync ? ago(S.lastSync) : "—"}</b><span>آخر مزامنة</span></div>
       </div>
       <div class="row wrap"><button class="btn light" id="relink">${ic("link")}${S.linked ? "تغيير الحساب" : "ربط الحساب"}</button>
-        ${S.linked ? `<button class="btn on-dark-ghost" id="logout">فصل الحساب</button>` : ""}</div>
+        ${S.linked ? `<button class="btn on-dark-ghost" id="logout">فصل الحساب</button>` : ""}
+        ${S.linked && S.savedPass ? `<button class="btn on-dark-ghost" id="forgetpass">${ic("lock")}حذف كلمة المرور المحفوظة</button>` : ""}</div>
+      ${S.linked ? `<div class="hint row" style="margin-top:10px;color:inherit;opacity:.8">${ic("lock")}<span>${S.tokenLogin ? "الدخول بمفتاح: لا يُجدَّد تلقائياً عند انتهائه." : S.savedPass ? "تجديد الدخول التلقائي مفعّل (كلمة المرور محفوظة مشفّرة على هذا الجهاز)." : "كلمة المرور غير محفوظة: عند انتهاء مفتاح المودل ستحتاج تسجيل الدخول من جديد."}</span></div>` : ""}
     </section>
 
     <section class="tile span-5">
       ${cardHead("sparkles", "التحديثات", updState)}
       <div class="ver"><span>الإصدار</span><b dir="ltr">${esc(S.version)}</b><small>${u.lastCheck ? "آخر فحص " + ago(u.lastCheck) : ""}</small></div>
       ${toggle("s-autoupd", "التحديث التلقائي", S.platform === "android" ? "ينزّل التحديث ويتحقق منه، ثم تثبّته بضغطة" : "يثبّت التحديثات بهدوء ويحفظ بياناتك قبلها", S.autoUpdate)}
-      <div class="row wrap" style="margin-top:12px"><button class="btn" id="s-check">${ic("refresh")}البحث عن تحديث</button>
+      <div class="row wrap" style="margin-top:12px"><button class="btn" id="s-check">${ic("refresh")}البحث عن تحديث</button><button class="btn ghost" id="s-status">${ic("gauge")}حالة البرنامج</button>
         ${u.available ? `<button class="btn gold" id="s-upd">${ic("download")}تحديث إلى ${esc(u.available.version)}</button>` : ""}</div>
     </section>
 
@@ -1814,12 +1848,19 @@ views.settings = (v) => {
     catch (e) { toast(e.message, "alert"); }
   });
   $("#relink").addEventListener("click", () => go("setup"));
+  $("#forgetpass")?.addEventListener("click", async () => {
+    await api("/api/forgetpass", {});
+    toast("حُذفت كلمة المرور المحفوظة", "check-circle");
+    await refresh();
+    render(true);
+  });
   $("#logout")?.addEventListener("click", async () => {
     if (!confirm("فصل حساب المودل؟ ملفاتك المنزّلة ستبقى كما هي.")) return;
     await api("/api/logout", {});
     await refresh();
     go("setup");
   });
+  $("#s-status").addEventListener("click", () => go("status"));
   $("#s-check").addEventListener("click", async () => {
     const btn = $("#s-check");
     btn.disabled = true;

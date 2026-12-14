@@ -220,6 +220,7 @@ func reminderLoop() {
 		if !c.Toasts {
 			continue
 		}
+		assignReminders()
 		now := time.Now().Unix()
 		for _, e := range c.MyEvents {
 			if e.Remind <= 0 {

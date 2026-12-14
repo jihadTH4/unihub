@@ -13,7 +13,8 @@ type Config struct {
 	MoodleURL     string      `json:"moodleUrl"`
 	Token         string      `json:"token"`
 	Username      string      `json:"username"`
-	Pass          string      `json:"pass,omitempty"` // opt-in, DPAPI-encrypted; renews the token when Moodle expires it
+	TokenLogin    bool        `json:"tokenLogin,omitempty"` // linked with a pasted token (Microsoft/Google sign-in): it cannot be renewed automatically
+	Pass          string      `json:"pass,omitempty"`       // opt-in, DPAPI-encrypted; renews the token when Moodle expires it
 	FullName      string      `json:"fullName"`
 	SiteName      string      `json:"siteName"`
 	UserID        int         `json:"userId"`

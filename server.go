@@ -29,7 +29,7 @@ var apiToken = func() string {
 
 func writeJSON(w http.ResponseWriter, v any) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	json.NewEncoder(w).Encode(v)
+	json.NewEncoder(w).Encode(emptyLists(v))
 }
 
 func writeErr(w http.ResponseWriter, code int, msg string) {
@@ -138,6 +138,7 @@ func newServer(port int) http.Handler {
 			"offlineErr":    st.OfflineErr,
 			"authErr":       st.AuthErr,
 			"canSavePass":   canSavePass(),
+			"tokenLogin":    c.TokenLogin,
 			"savedPass":     c.Pass != "",
 			"recent":        recent,
 			"sync":          getStatus(),
@@ -213,6 +214,7 @@ func newServer(port int) http.Handler {
 			c.Username = info.Username
 			// keep the password (encrypted) only when the user agreed and it can really be encrypted
 			c.Pass = ""
+			c.TokenLogin = strings.TrimSpace(req.Token) != ""
 			if req.Remember && strings.TrimSpace(req.Token) == "" && canSavePass() {
 				c.Pass = req.Password
 			}
@@ -225,6 +227,15 @@ func newServer(port int) http.Handler {
 	mux.HandleFunc("/api/logout", func(w http.ResponseWriter, r *http.Request) {
 		updateConfig(func(c *Config) { c.Token, c.Pass = "", "" })
 		writeJSON(w, map[string]any{"ok": true})
+	})
+
+	mux.HandleFunc("/api/forgetpass", func(w http.ResponseWriter, r *http.Request) {
+		updateConfig(func(c *Config) { c.Pass = "" })
+		writeJSON(w, map[string]any{"ok": true})
+	})
+
+	mux.HandleFunc("/api/status", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, statusReport())
 	})
 
 	mux.HandleFunc("/api/settings", func(w http.ResponseWriter, r *http.Request) {

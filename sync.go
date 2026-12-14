@@ -87,6 +87,7 @@ type State struct {
 	Events        []EventRec              `json:"events"`
 	SeenNotif     map[int]bool            `json:"seenNotif"`
 	Reminded      map[int]bool            `json:"reminded"`
+	Reminded3     map[int]bool            `json:"reminded3,omitempty"` // assignments already announced as «less than 3 hours left»
 	LastSync      int64                   `json:"lastSync"`
 	GPA           *GPAInfo                `json:"gpa,omitempty"`
 	GradeAvg      *GradeAvg               `json:"gradeAvg,omitempty"`
@@ -546,22 +547,7 @@ func doSync(c Config) error {
 		}
 	}
 
-	// reminders for deadlines within 24 hours
-	if c.Toasts {
-		now := time.Now().Unix()
-		stMu.Lock()
-		var due []AssignRec
-		for _, a := range st.Assignments {
-			if a.Due > now && a.Due-now < 24*3600 && a.Status != "submitted" && !st.Reminded[a.ID] {
-				st.Reminded[a.ID] = true
-				due = append(due, a)
-			}
-		}
-		stMu.Unlock()
-		for _, a := range due {
-			notify("⏰ موعد تسليم قريب", a.Name+" - "+a.Course+"\nالتسليم: "+time.Unix(a.Due, 0).Format("2006-01-02 15:04"))
-		}
-	}
+	assignReminders() // deadlines: also checked every 30 s by reminderLoop
 
 	if len(newFiles) > 0 && !firstSync && c.Toasts {
 		body := strings.Join(newFiles[:min(3, len(newFiles))], "\n")
