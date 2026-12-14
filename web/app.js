@@ -285,7 +285,7 @@ function syncBars() {
     try { window.UniHubApp.setBars(rgbHex(getComputedStyle(document.body).backgroundColor) || (dark ? "#0a0d19" : "#f5f3ee"), dark); } catch (e) {}
   });
 }
-$$("[data-theme-set]").forEach((b) => b.addEventListener("click", () => applyTheme(b.dataset.themeSet, true)));
+document.addEventListener("click", (e) => { const b = e.target.closest("[data-theme-set]"); if (b) applyTheme(b.dataset.themeSet, true); });
 mq.addEventListener?.("change", syncBars);
 
 /* ================= state ================= */
@@ -558,7 +558,7 @@ function notifRow(n) {
 
 // home summary cards: each one opens its own section
 const statLink = (view, icon, tone, n, label) =>
-  `<a class="stat link solid tone-${tone}" data-go="${view}" role="button" tabindex="0" aria-label="${esc(label)}: ${esc(String(n))}"><div class="ic">${ic(icon, "lg")}</div><div><b>${n}</b><span>${label}</span></div><span class="go">${ic("chevron")}</span></a>`;
+  `<a class="stat link solid tone-${tone}${tone === "pink" && !n ? " quiet" : ""}" data-go="${view}" role="button" tabindex="0" aria-label="${esc(label)}: ${esc(String(n))}"><div class="ic">${ic(icon, "lg")}</div><div><b>${n}</b><span>${label}</span></div><span class="go">${ic("chevron")}</span></a>`;
 
 document.addEventListener("keydown", (e) => {
   const el = e.target.closest?.(".stat.link");
@@ -571,10 +571,10 @@ const gpaCards = () => {
   const gv = g ? `${g.value.toLocaleString("en", { maximumFractionDigits: 2 })}${g.scale ? `<small> / ${g.scale}</small>` : ""}` : "—";
   const gsub = g ? (g.source === "manual" ? "المعدل التراكمي (أدخلتَه أنت)" : "المعدل التراكمي (من ملفك في المودل)") : "المعدل التراكمي";
   return `<div class="stats gpa-stats">
-    <div class="stat solid tone-green"><div class="ic">${ic("cap", "lg")}</div><div><b dir="ltr" class="gpa-v">${gv}</b><span>${gsub}</span>
+    <div class="stat soft gpa-card"><div class="ic green">${ic("cap", "lg")}</div><div><b dir="ltr" class="gpa-v">${gv}</b><span>${gsub}</span>
       ${g ? "" : `<span class="gpa-hint">لا يخزّنه المودل غالباً؛ أدخله من كشف درجاتك</span>`}</div>
       <button class="btn sm ghost gpa-edit" data-gpa-edit>${ic("pencil")}${g?.source === "manual" ? "تعديل" : g ? "تصحيح" : "إدخاله"}</button></div>
-    ${a ? `<div class="stat solid tone-violet"><div class="ic">${ic("gauge", "lg")}</div><div><b dir="ltr" class="gpa-v">${a.percent.toLocaleString("en", { maximumFractionDigits: 1 })}%</b><span>متوسط درجات موادك الحالية (${a.courses} ${a.courses > 10 ? "مادة" : "مواد"} في المودل)</span></div></div>` : ""}
+    ${a ? `<div class="stat soft gpa-card"><div class="ic violet">${ic("gauge", "lg")}</div><div><b dir="ltr" class="gpa-v">${a.percent.toLocaleString("en", { maximumFractionDigits: 1 })}%</b><span>متوسط درجات موادك الحالية (${a.courses} ${a.courses > 10 ? "مادة" : "مواد"} في المودل)</span></div></div>` : ""}
   </div>`;
 };
 
@@ -598,6 +598,21 @@ const TONES = ["blue", "violet", "teal", "green", "amber", "pink", "red"];
 const courseToneByName = (n) => courseTone((S.courses || []).find((c) => c.name === n) || { name: n });
 const courseTone = (c) => TONES[Math.abs(+c.id || [...String(c.name || "")].reduce((a, ch) => a + ch.charCodeAt(0), 0)) % TONES.length];
 
+// «اليوم»: the one thing to know right now (nearest deadline) plus a few quick counters
+function todayStrip(up, pending) {
+  const next = up[0], u = next ? until(next.time) : null;
+  const dayAgo = S.now - 86400, fresh = (S.recent || []).filter((f) => f.downloaded > dayAgo).length;
+  const main = next
+    ? `<div class="today-eyebrow">${ic("clock")}أقرب موعد</div><div class="today-title" dir="auto">${esc(next.name)}</div>
+       <div class="meta"><span class="pill ${u.cls}">${ic("clock")}${u.text}</span>${esc(next.kind)}${SEP}${esc(next.course)}</div>`
+    : `<div class="today-eyebrow">${ic("check-circle")}أقرب موعد</div><div class="today-title">لا توجد مواعيد قريبة، استمتع بوقتك</div>`;
+  const act = next && (next.url || next.folder)
+    ? `<div class="today-act">${next.folder ? `<button class="btn sm ghost" title="مجلد الواجب" data-reveal="${esc(next.folder + sep() + "تفاصيل الواجب.html")}">${ic("folder")}</button>` : ""}${next.url ? `<button class="btn sm" data-url="${esc(next.url)}">${ic("external")}المودل</button>` : ""}</div>` : "";
+  const chip = (view, n, label, cls = "") => `<a class="chip ${cls}" data-go="${view}" role="button" tabindex="0"><b>${n}</b><span>${label}</span></a>`;
+  return `<div class="card today ${next ? u.cls : ""}"><div class="today-main">${main}</div>${act}
+    <div class="today-chips">${chip("assignments", pending, "واجب معلّق", pending ? "warn" : "")}${chip("courses", fresh, "ملف جديد اليوم")}${S.newNotif ? chip("notifications", S.newNotif, "إشعار جديد", "hot") : ""}</div></div>`;
+}
+
 views.home = () => {
   const up = upcoming();
   const pending = (S.assignments || []).filter((a) => a.status !== "submitted" && a.due > S.now).length;
@@ -605,16 +620,14 @@ views.home = () => {
   const greet = hour < 12 ? "صباح الخير" : hour < 18 ? "مساء الخير" : "مساء النور";
   const first = (S.fullName || "").split(" ")[0];
   return head(`${greet}${first ? "، " + esc(first) : ""}`, "هذه نظرة سريعة على دراستك اليوم", "", dateOnly(S.now)) + `
+  ${todayStrip(up, pending)}
   <div class="stats">
-    ${statLink("courses", "book", "blue", (S.courses || []).length, "مادة دراسية")}
     ${statLink("assignments", "tasks", "amber", pending, "واجب بانتظار التسليم")}
+    ${statLink("courses", "book", "blue", (S.courses || []).length, "مادة دراسية")}
     ${statLink("search", "search", "teal", S.index.docs.toLocaleString("en"), "ملف قابل للبحث")}
     ${statLink("notifications", "bell", "pink", S.newNotif || 0, "إشعار جديد")}
   </div>
   ${gpaCards()}
-  ${pinnedCard()}
-  ${(S.links || []).length ? `<div class="card" style="margin-bottom:20px">${cardHead("link", "روابطي", `<a data-go="links" class="small">تعديل</a>`, "blue")}
-    <div class="quick-links">${S.links.map(qlink).join("")}</div></div>` : ""}
   <div class="grid g2">
     <div class="card">${cardHead("calendar", "المواعيد القادمة", up.length > 6 ? `<a data-go="assignments" class="small">عرض الكل</a>` : "", "amber")}
       <div class="list">${up.slice(0, 6).map(deadlineRow).join("") || empty("check-circle", "لا توجد مواعيد قادمة. استمتع بوقتك")}</div></div>
@@ -622,7 +635,9 @@ views.home = () => {
       <div class="list">${(S.notifications || []).slice(0, 5).map(notifRow).join("") || empty("bell", "لا توجد إشعارات")}</div></div>
     <div class="card span-all">${cardHead("inbox", "وصل حديثاً من المودل", "", "teal")}
       <div class="list">${(S.recent || []).slice(0, 8).map((f) => fileRow({ path: f.localPath, name: f.name, ext: "." + f.name.split(".").pop(), course: f.course, category: f.category, mtime: f.downloaded, size: f.size }, { showCourse: true })).join("") || empty("inbox", "لم يتم تنزيل ملفات بعد")}</div></div>
-  </div>`;
+  </div>
+  ${(S.links || []).length ? `<div class="links-row"><span class="lr-t">${ic("link")}روابطي</span>${S.links.map((l) => `<a class="lr-pill" data-url="${esc(l.url)}" title="${esc(l.url)}"><b dir="auto">${esc(l.title)}</b></a>`).join("")}<a data-go="links" class="small">تعديل</a></div>` : ""}
+  ${pinnedCard()}`;
 };
 
 /* ================= courses ================= */
@@ -2050,13 +2065,14 @@ function drawAccountPop() {
     ${item("images", "صوري", 'data-pop-go="images"')}
     ${item("message", "الملاحظات الفنية", 'data-pop-go="feedback"')}
     <div class="pop-sep"></div>
+    <div class="pop-theme" role="radiogroup" aria-label="المظهر"><span>المظهر</span><div class="theme-switch">${[["light", "فاتح", "sun"], ["auto", "تلقائي", "monitor"], ["dark", "داكن", "moon"]].map(([k, t, i]) => `<button data-theme-set="${k}" title="${t}" class="${(localStorage.getItem("uh-theme") || S.theme || "auto") === k ? "on" : ""}">${ic(i)}</button>`).join("")}</div></div>
+    <div class="pop-sep"></div>
     ${item("power", "إيقاف البرنامج", 'data-pop-quit', "danger")}`;
 }
 $("#qb-notif").addEventListener("click", (e) => { e.stopPropagation(); openPop("notif", e.currentTarget); });
 $("#qb-account").addEventListener("click", (e) => { e.stopPropagation(); openPop("account", e.currentTarget); });
 $("#qb-settings").addEventListener("click", () => { closePop(); go("settings"); });
 $("#qb-cal").addEventListener("click", () => { closePop(); go("calendar"); });
-$("#qb-power").addEventListener("click", () => { closePop(); quitApp(); });
 $("#pop").addEventListener("click", (e) => {
   const g = e.target.closest("[data-pop-go]");
   if (g) { e.preventDefault(); e.stopPropagation(); closePop(); go(g.dataset.popGo); return; }

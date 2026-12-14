@@ -38,6 +38,16 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     if (errors.length) bad.push(`${name}: ${errors.join(" | ").slice(0, 300)}`);
     console.log((errors.length || /حدث خطأ غير متوقع/.test(text) ? "FAIL " : "ok   ") + name);
   }
+  // the home page must show the «today» strip with the nearest deadline from the fixture
+  w.eval('go("home")');
+  await sleep(500);
+  const home = w.document.getElementById("view").textContent;
+  if (!/أقرب موعد/.test(home) || !/واجب الأسبوع الأول/.test(home)) bad.push("home: «today» strip with the nearest deadline is missing");
+  // the account menu holds the theme switch and the quit button
+  w.document.getElementById("qb-account").click();
+  await sleep(200);
+  const pop = w.document.getElementById("pop");
+  if (!pop.querySelector("[data-theme-set]") || !/إيقاف البرنامج/.test(pop.textContent)) bad.push("account menu: theme switch or quit item missing");
   if (bad.length) {
     console.error("\nUI smoke test FAILED:\n" + bad.join("\n"));
     process.exit(1);

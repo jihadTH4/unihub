@@ -1,0 +1,6 @@
+{"courses":[{"id":5,"name":"مادة تجريبية","shortName":"T1","folder":"/tmp/uh/root/c","url":"http://x/course/view.php?id=5"}],
+ "assignments":[{"id":1,"cmid":11,"courseId":5,"course":"مادة تجريبية","name":"واجب الأسبوع الأول","due":4102444800,"status":"","url":"http://x/mod/assign/view.php?id=11","folder":"/tmp/uh/root/c"},
+                {"id":2,"cmid":12,"courseId":5,"course":"مادة تجريبية","name":"واجب مسلَّم","due":4102444900,"status":"submitted"}],
+ "notifications":[{"id":1,"subject":"إشعار تجريبي","text":"نص","time":1790000000,"isNew":true}],
+ "events":[{"id":1,"name":"اختبار قصير","time":4102445000,"course":"مادة تجريبية","kind":"quiz"}],
+ "lastSync":1790000000}
