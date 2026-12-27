@@ -285,6 +285,12 @@ func rtfText(b []byte) string {
 	arabic := bytes.Contains(b, []byte("\\ansicpg1256")) || bytes.Contains(b, []byte("\\fcharset178"))
 	var sb strings.Builder
 	g, stack := group{uc: 1}, []group{}
+	char := func(c byte) string {
+		if arabic && c >= 0x80 {
+			return decodeCP1256([]byte{c})
+		}
+		return string(rune(c))
+	}
 	pending := 0 // fallback characters to ignore after \uN
 	emit := func(s string) {
 		if pending > 0 {
@@ -307,17 +313,13 @@ func rtfText(b []byte) string {
 			pending = 0
 		case c == '\r' || c == '\n':
 		case c != '\\' || i >= len(b):
-			emit(string(rune(c)))
+			emit(char(c))
 		case b[i] == '\'':
 			if i+3 > len(b) {
 				return sb.String()
 			}
 			if v, err := strconv.ParseUint(string(b[i+1:i+3]), 16, 8); err == nil {
-				if arabic {
-					emit(decodeCP1256([]byte{byte(v)}))
-				} else {
-					emit(string(rune(v)))
-				}
+				emit(char(byte(v)))
 			}
 			i += 3
 		case b[i] == '*':

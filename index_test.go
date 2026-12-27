@@ -67,6 +67,9 @@ func TestRTF(t *testing.T) {
 	if got := rtfText([]byte(src)); got != "الشجرة\nالع Tree {x}\n" {
 		t.Errorf("got %q", got)
 	}
+	if got := rtfText([]byte("{\\rtf1\\ansi\\ansicpg1256 \xc7\xe1\xd4\xcc\xd1\xc9}")); got != "الشجرة" { // raw bytes, not escapes
+		t.Errorf("raw bytes: got %q", got)
+	}
 	for _, bad := range []string{`{\rtf1 \'`, `{\rtf1 \'z`, `}}}\`, `{\bin99999 x`, `{\u-`} {
 		rtfText([]byte(bad)) // must not panic
 	}

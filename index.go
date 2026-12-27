@@ -65,6 +65,7 @@ type Index struct {
 	dirty    bool // terms list needs rebuild
 	stale    int
 	texts    int // live docs with hasText
+	rev      int // grows with every change, so an open list knows when to refresh
 	scanMu   sync.Mutex
 	statMu   sync.RWMutex
 	scanned  int
@@ -80,6 +81,7 @@ type IndexStatus struct {
 	Done     int    `json:"done"`
 	Total    int    `json:"total"`
 	Docs     int    `json:"docs"`
+	Rev      int    `json:"rev"`
 	Text     int    `json:"text"` // files whose content is searchable
 	LastScan string `json:"lastScan"`
 }
@@ -92,7 +94,7 @@ func (ix *Index) Status() IndexStatus {
 	}
 	ix.statMu.RUnlock()
 	ix.mu.RLock()
-	s.Docs, s.Text = len(ix.byPath), ix.texts
+	s.Docs, s.Text, s.Rev = len(ix.byPath), ix.texts, ix.rev
 	ix.mu.RUnlock()
 	return s
 }
@@ -144,6 +146,7 @@ func docTerms(d *Doc) map[string]float32 {
 
 func (ix *Index) addLocked(d *Doc) {
 	ix.removeLocked(d.Path)
+	ix.rev++
 	if d.hasText = readable(d.Text); d.hasText {
 		ix.texts++
 	}
@@ -165,6 +168,7 @@ func (ix *Index) removeLocked(path string) {
 		}
 		ix.docs[id] = nil
 		delete(ix.byPath, path)
+		ix.rev++
 		ix.stale++
 	}
 }

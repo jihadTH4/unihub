@@ -1240,7 +1240,7 @@ views.notifications = () => head("الإشعارات", "إشعارات المو�
 /* ================= search ================= */
 let sFilter = { type: "", course: "" };
 let sSel = 0, sTimer = null, sSeq = 0;
-let sOnly = "text", sLimit = 100, sShown = ""; // the list shown while the search box is empty
+let sOnly = "text", sLimit = 100, sShown = -1; // the list shown while the search box is empty
 
 views.search = (v, fresh) => {
   if (!fresh && $("#results", v)) return;
@@ -1269,7 +1269,7 @@ views.search = (v, fresh) => {
 
 // the files themselves, listed while nothing is typed: content searchable, or name only (with the reason)
 async function browseFiles(keep) {
-  const seq = ++sSeq, st = `${S.index.docs}/${S.index.text}`;
+  const seq = ++sSeq, st = S.index.rev;
   let d;
   try { d = await api(`/api/searchable?only=${sOnly}&limit=${sLimit}&type=${sFilter.type}&course=${encodeURIComponent(sFilter.course)}`); }
   catch (e) { if (seq === sSeq && $("#results")) $("#results").innerHTML = errView(e); return; }
@@ -1300,7 +1300,7 @@ async function browseFiles(keep) {
 // a finished sync or scan changes the list: refresh it without moving the page
 function listChanged() {
   if (!$("#results") || $("#q").value.trim() || PTR.down) return;
-  if (sShown !== `${S.index.docs}/${S.index.text}` || S.index.running || $("#s-info").textContent) browseFiles(true);
+  if (sShown !== S.index.rev || S.index.running || $("#s-info").textContent) browseFiles(true);
 }
 
 async function doSearch() {
