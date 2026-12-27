@@ -30,17 +30,14 @@ func classifyLocal(rel string) string {
 	parts := strings.Split(rel, string(filepath.Separator))
 	name := parts[len(parts)-1]
 	ext := strings.ToLower(filepath.Ext(name))
-	full := strings.Join(parts, " ")
 	for _, e := range kwOther {
 		if ext == e {
 			return CatOther
 		}
 	}
-	if hasKeyword(full, kwExams) {
-		return CatExams
-	}
-	if hasKeyword(full, kwAssign) {
-		return CatAssign
+	parts[len(parts)-1] = strings.TrimSuffix(name, filepath.Ext(name))
+	if cat := examOrAssign(parts...); cat != "" {
+		return cat
 	}
 	if lectureExts[ext] {
 		return CatLectures

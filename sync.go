@@ -14,6 +14,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode"
 )
 
 const (
@@ -87,7 +88,8 @@ type State struct {
 	Events        []EventRec              `json:"events"`
 	SeenNotif     map[int]bool            `json:"seenNotif"`
 	Reminded      map[int]bool            `json:"reminded"`
-	Reminded3     map[int]bool            `json:"reminded3,omitempty"` // assignments already announced as «less than 3 hours left»
+	Reminded3     map[int]bool            `json:"reminded3,omitempty"`    // assignments already announced as «less than 3 hours left»
+	QuizReminded  map[string]int64        `json:"quizReminded,omitempty"` // "<event id>:<stage>" → the quiz time it was announced for
 	LastSync      int64                   `json:"lastSync"`
 	GPA           *GPAInfo                `json:"gpa,omitempty"`
 	GradeAvg      *GradeAvg               `json:"gradeAvg,omitempty"`
@@ -191,23 +193,82 @@ func sanitizeName(s string) string {
 	return s
 }
 
+// Whole words only (after normalizeText: أ→ا, ة→ه…), so "Middleware" is not a "mid" exam and
+// "Examples" is not an "exam". Add every form of a word that should count.
 var (
-	kwExams  = []string{"امتحان", "امتحانات", "اختبار", "اختبارات", "كويز", "quiz", "exam", "midterm", "mid", "final", "نهائي", "نصفي", "فاينل", "ميد", "نموذج", "نماذج", "سنوات"}
-	kwAssign = []string{"واجب", "واجبات", "تكليف", "تكاليف", "assignment", "assign", "homework", "hw", "مشروع", "project", "sheet", "شيت", "تمرين", "تمارين", "exercise"}
-	kwOther  = []string{".zip", ".rar", ".7z", ".exe", ".msi", ".iso"}
+	kwExams = wordSet("امتحان امتحانات امتحانين اختبار اختبارات اختبارين كويز كويزات نهائي نهائية نصفي نصفية فاينل ميد ميدترم ميدتيرم " +
+		"quiz quizzes quizes exam exams examination examinations mid midterm midterms midexam midtermexam final finals finalexam")
+	kwAssign = wordSet("واجب واجبات تكليف تكليفات مشروع مشاريع شيت شيتات تمرين تمارين " +
+		"assignment assignments assign homework homeworks hw hws project projects sheet sheets worksheet worksheets exercise exercises")
+	// words with another common meaning (نماذج التصميم, تكاليف الإنتاج): they count only when nothing
+	// but numbers and single letters is next to them («نموذج 3», «نموذج أ»)…
+	loneExams  = wordSet("نموذج نماذج سنوات")
+	loneAssign = wordSet("تكاليف")
+	// …or, for exams, right beside one of these («نموذج إجابة الفصل الأول», «أسئلة سنوات»)
+	examPartners = wordSet("اجابة اجابات اسئلة سابقة")
+	kwOther      = []string{".zip", ".rar", ".7z", ".exe", ".msi", ".iso"}
 )
 
-func hasKeyword(text string, kws []string) bool {
+func wordSet(words string) map[string]bool {
+	m := map[string]bool{}
+	for _, w := range strings.Fields(normalizeText(words)) {
+		m[w] = true
+	}
+	return m
+}
+
+// titleWords splits a name into comparable words: "HW2_الواجب" → hw, 2, واجب.
+func titleWords(text string) []string {
+	var out []string
 	for _, tok := range tokenize(normalizeText(text)) {
-		t := stripArticle(tok)
-		for _, k := range kws {
-			k = normalizeText(k)
-			if strings.HasPrefix(tok, k) || strings.HasPrefix(t, k) {
+		parts := splitAlnum(tok)
+		if parts == nil {
+			parts = []string{tok}
+		}
+		for _, p := range parts {
+			out = append(out, stripArticle(p))
+		}
+	}
+	return out
+}
+
+func hasWord(words []string, set, lone, partners map[string]bool) bool {
+	found, only := false, true
+	for i, w := range words {
+		switch {
+		case set[w]:
+			return true
+		case lone[w]:
+			found = true
+			if i > 0 && partners[words[i-1]] || i+1 < len(words) && partners[words[i+1]] {
 				return true
+			}
+		default:
+			if r := []rune(w); len(r) > 1 && !unicode.IsDigit(r[0]) {
+				only = false
 			}
 		}
 	}
-	return false
+	return found && only
+}
+
+// examOrAssign looks for exam words in all the texts first, then for assignment words ("" = neither).
+func examOrAssign(texts ...string) string {
+	words := make([][]string, len(texts))
+	for i, t := range texts {
+		words[i] = titleWords(t)
+	}
+	for _, w := range words {
+		if hasWord(w, kwExams, loneExams, examPartners) {
+			return CatExams
+		}
+	}
+	for _, w := range words {
+		if hasWord(w, kwAssign, loneAssign, nil) {
+			return CatAssign
+		}
+	}
+	return ""
 }
 
 func classify(modname, moduleName, fileName, sectionName string) string {
@@ -223,18 +284,11 @@ func classify(modname, moduleName, fileName, sectionName string) string {
 	if modname == "quiz" {
 		return CatExams
 	}
-	name := moduleName + " " + strings.TrimSuffix(fileName, filepath.Ext(fileName))
-	if hasKeyword(name, kwExams) {
-		return CatExams
+	if cat := examOrAssign(moduleName, strings.TrimSuffix(fileName, filepath.Ext(fileName))); cat != "" {
+		return cat
 	}
-	if hasKeyword(name, kwAssign) {
-		return CatAssign
-	}
-	if hasKeyword(sectionName, kwExams) {
-		return CatExams
-	}
-	if hasKeyword(sectionName, kwAssign) {
-		return CatAssign
+	if cat := examOrAssign(sectionName); cat != "" {
+		return cat
 	}
 	return CatLectures
 }
@@ -580,6 +634,9 @@ func syncFile(m *Moodle, cr CourseRec, sec Section, mod Module, f ContentFile) (
 		return "", nil // already have it (never re-download files the user deleted or moved)
 	}
 	cat := classify(mod.ModName, mod.Name, f.FileName, sec.Name)
+	if rec != nil && rec.Category != "" {
+		cat = rec.Category // a new version stays beside the old one
+	}
 	t := f.TimeCreated
 	if t <= 0 {
 		t = f.TimeModified

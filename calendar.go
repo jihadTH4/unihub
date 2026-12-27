@@ -32,6 +32,7 @@ type CalItem struct {
 	Start    int64  `json:"start"`
 	Duration int64  `json:"duration"`
 	URL      string `json:"url"`
+	Instance int    `json:"instance,omitempty"` // id of the activity: links a quiz's open and close events
 }
 
 type MyEvent struct {
@@ -123,7 +124,7 @@ func syncCalendar(m *Moodle, courses []CourseRec) error {
 			continue
 		}
 		it := CalItem{ID: e.ID, Name: html.UnescapeString(e.Name), Desc: plainText(e.Description), CourseID: e.CourseID,
-			Course: names[e.CourseID], Module: e.ModuleName, Type: e.EventType, Start: e.TimeStart, Duration: e.TimeDuration}
+			Course: names[e.CourseID], Module: e.ModuleName, Type: e.EventType, Start: e.TimeStart, Duration: e.TimeDuration, Instance: e.Instance}
 		it.URL = fmt.Sprintf("%s/calendar/view.php?view=day&time=%d", m.Base, e.TimeStart)
 		out = append(out, it)
 	}
@@ -221,6 +222,7 @@ func reminderLoop() {
 			continue
 		}
 		assignReminders()
+		quizReminders()
 		now := time.Now().Unix()
 		for _, e := range c.MyEvents {
 			if e.Remind <= 0 {
