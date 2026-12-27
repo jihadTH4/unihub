@@ -7,10 +7,12 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 )
 
 type Doc struct {
@@ -23,6 +25,30 @@ type Doc struct {
 	Course   string
 	Category string
 	Text     string
+	Ver      int // extractVersion the text was read with (0 = before 2.2.0)
+
+	hasText bool // the content itself is searchable, not only the name (set by addLocked)
+}
+
+// extractVersion grows when text extraction improves for a file type: files of that type that
+// were read by an older version are read again once.
+const extractVersion = 1
+
+var reread = map[string]bool{".pdf": true, ".rtf": true, ".doc": true, ".ppt": true, ".xls": true}
+
+func (d *Doc) current() bool { return d.Ver >= extractVersion || !reread[d.Ext] }
+
+// readable: at least a word of real letters (a scanned PDF gives only spaces and line breaks).
+func readable(text string) bool {
+	n := 0
+	for _, r := range text {
+		if unicode.IsLetter(r) {
+			if n++; n >= 3 {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 type posting struct {
@@ -38,6 +64,7 @@ type Index struct {
 	terms    []string
 	dirty    bool // terms list needs rebuild
 	stale    int
+	texts    int // live docs with hasText
 	scanMu   sync.Mutex
 	statMu   sync.RWMutex
 	scanned  int
@@ -53,6 +80,7 @@ type IndexStatus struct {
 	Done     int    `json:"done"`
 	Total    int    `json:"total"`
 	Docs     int    `json:"docs"`
+	Text     int    `json:"text"` // files whose content is searchable
 	LastScan string `json:"lastScan"`
 }
 
@@ -64,7 +92,7 @@ func (ix *Index) Status() IndexStatus {
 	}
 	ix.statMu.RUnlock()
 	ix.mu.RLock()
-	s.Docs = len(ix.byPath)
+	s.Docs, s.Text = len(ix.byPath), ix.texts
 	ix.mu.RUnlock()
 	return s
 }
@@ -115,9 +143,9 @@ func docTerms(d *Doc) map[string]float32 {
 }
 
 func (ix *Index) addLocked(d *Doc) {
-	if old, ok := ix.byPath[d.Path]; ok {
-		ix.docs[old] = nil
-		ix.stale++
+	ix.removeLocked(d.Path)
+	if d.hasText = readable(d.Text); d.hasText {
+		ix.texts++
 	}
 	id := int32(len(ix.docs))
 	ix.docs = append(ix.docs, d)
@@ -132,6 +160,9 @@ func (ix *Index) addLocked(d *Doc) {
 
 func (ix *Index) removeLocked(path string) {
 	if id, ok := ix.byPath[path]; ok {
+		if ix.docs[id].hasText {
+			ix.texts--
+		}
 		ix.docs[id] = nil
 		delete(ix.byPath, path)
 		ix.stale++
@@ -149,7 +180,7 @@ func (ix *Index) compactLocked() {
 	ix.docs = nil
 	ix.byPath = map[string]int{}
 	ix.post = map[string][]posting{}
-	ix.stale = 0
+	ix.stale, ix.texts = 0, 0
 	for _, d := range live {
 		ix.addLocked(d)
 	}
@@ -263,7 +294,7 @@ func (ix *Index) Rescan() {
 			seen[p] = true
 			ix.mu.RLock()
 			id, ok := ix.byPath[p]
-			same := ok && ix.docs[id].Size == fi.Size() && ix.docs[id].MTime == fi.ModTime().Unix()
+			same := ok && ix.docs[id].Size == fi.Size() && ix.docs[id].MTime == fi.ModTime().Unix() && ix.docs[id].current()
 			ix.mu.RUnlock()
 			if !same {
 				jobs = append(jobs, job{p, fi, r})
@@ -298,7 +329,7 @@ func (ix *Index) Rescan() {
 			defer wg.Done()
 			for j := range ch {
 				d := &Doc{Path: j.path, Name: j.fi.Name(), Ext: strings.ToLower(filepath.Ext(j.path)),
-					Size: j.fi.Size(), MTime: j.fi.ModTime().Unix(), Root: j.r.label}
+					Size: j.fi.Size(), MTime: j.fi.ModTime().Unix(), Root: j.r.label, Ver: extractVersion}
 				rel, _ := filepath.Rel(j.r.dir, j.path)
 				parts := strings.Split(rel, string(filepath.Separator))
 				if len(parts) > 1 {
@@ -360,6 +391,8 @@ type SearchHit struct {
 	Score    float64 `json:"score"`
 	Snippet  string  `json:"snippet"`
 	InName   bool    `json:"inName"`
+	Text     bool    `json:"text"` // content searchable
+	Why      string  `json:"why"`  // why only the name is searchable
 }
 
 var typeGroups = map[string][]string{
@@ -487,7 +520,7 @@ func (ix *Index) Search(query, course, typ string, limit int) ([]SearchHit, int)
 		}
 		hits = append(hits, SearchHit{Path: d.Path, Name: d.Name, Ext: d.Ext, Size: d.Size, MTime: d.MTime,
 			Course: d.Course, Category: d.Category, Root: d.Root, Score: math.Round(c.score*10) / 10,
-			Snippet: makeSnippet(d.Text, qtoks), InName: inName})
+			Snippet: makeSnippet(d.Text, qtoks), InName: inName, Text: d.hasText, Why: d.why()})
 	}
 	return hits, count
 }
@@ -559,6 +592,65 @@ func makeSnippet(text string, qtoks []string) string {
 		sb.WriteString("…")
 	}
 	return sb.String()
+}
+
+// why says why the content of a file can't be searched ("" when it can).
+func (d *Doc) why() string {
+	switch {
+	case d.hasText:
+		return ""
+	case d.Size > maxExtractFile:
+		return "الملف كبير جداً"
+	case d.Ext == ".pdf":
+		return "لا نص فيه (غالباً صفحات مصوّرة)"
+	case extractable(d.Ext):
+		return "لم يُعثر فيه على نص"
+	case slices.Contains(typeGroups["media"], d.Ext) || isMedia(d.Name):
+		return "صورة أو فيديو"
+	}
+	return "نوع لا يحتوي نصاً مقروءاً"
+}
+
+type BrowseResult struct {
+	Hits  []SearchHit `json:"hits"`
+	Total int         `json:"total"` // files in the chosen list
+	Text  int         `json:"text"`  // content searchable (with the same filters)
+	Name  int         `json:"name"`  // only the name is searchable
+}
+
+// Browse lists the indexed files, newest first: those whose content is searchable, or (nameOnly)
+// the others.
+func (ix *Index) Browse(course, typ string, nameOnly bool, limit int) BrowseResult {
+	ix.mu.RLock()
+	defer ix.mu.RUnlock()
+	var list []*Doc
+	res := BrowseResult{Hits: []SearchHit{}}
+	exts, byType := typeGroups[typ]
+	for _, d := range ix.docs {
+		if d == nil || (course != "" && d.Course != course) || (byType && !slices.Contains(exts, d.Ext)) {
+			continue
+		}
+		if d.hasText {
+			res.Text++
+		} else {
+			res.Name++
+		}
+		if d.hasText != nameOnly {
+			list = append(list, d)
+		}
+	}
+	sort.Slice(list, func(i, j int) bool {
+		if list[i].MTime != list[j].MTime {
+			return list[i].MTime > list[j].MTime
+		}
+		return list[i].Path < list[j].Path
+	})
+	res.Total = len(list)
+	for _, d := range list[:min(limit, len(list))] {
+		res.Hits = append(res.Hits, SearchHit{Path: d.Path, Name: d.Name, Ext: d.Ext, Size: d.Size, MTime: d.MTime,
+			Course: d.Course, Category: d.Category, Root: d.Root, Text: d.hasText, Why: d.why()})
+	}
+	return res
 }
 
 func (ix *Index) Courses() []string {

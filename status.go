@@ -14,6 +14,7 @@ func statusReport() map[string]any {
 	lastErr, lastSync, courses, authErr, offline := st.LastError, st.LastSync, len(st.Courses), st.AuthErr, st.OfflineErr
 	stMu.RUnlock()
 	u := getUpdateState()
+	ix := indexer.Status()
 	login := "غير مربوط"
 	switch {
 	case c.Token == "":
@@ -32,7 +33,7 @@ func statusReport() map[string]any {
 		{"النظام", osVersion() + " (" + runtime.GOARCH + ")"},
 		{"حساب المودل", login},
 		{"عدد المواد", fmt.Sprint(courses)},
-		{"الملفات المفهرسة", fmt.Sprint(indexer.Status().Docs)},
+		{"الملفات المفهرسة", fmt.Sprintf("%d (منها %d يمكن البحث داخل محتواها)", ix.Docs, ix.Text)},
 		{"المزامنة كل", fmt.Sprintf("%d دقيقة", c.SyncMinutes)},
 	}
 	if lastSync > 0 {
