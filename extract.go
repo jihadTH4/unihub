@@ -24,7 +24,17 @@ var plainExts = map[string]bool{
 	".txt": true, ".md": true, ".csv": true, ".json": true, ".xml": true, ".py": true, ".java": true,
 	".c": true, ".cpp": true, ".h": true, ".cs": true, ".js": true, ".ts": true, ".sql": true, ".m": true,
 	".r": true, ".tex": true, ".log": true, ".ini": true, ".yaml": true, ".yml": true, ".go": true, ".kt": true,
-	".php": true, ".css": true, ".rtf": true, ".asm": true, ".vhd": true, ".v": true,
+	".php": true, ".css": true, ".asm": true, ".vhd": true, ".v": true,
+}
+
+// extractable: file types whose text the program knows how to read.
+func extractable(ext string) bool {
+	switch ext {
+	case ".pdf", ".docx", ".docm", ".dotx", ".pptx", ".ppsx", ".pptm", ".xlsx", ".xlsm", ".odt", ".odp", ".ods",
+		".doc", ".ppt", ".xls", ".rtf", ".html", ".htm":
+		return true
+	}
+	return plainExts[ext]
 }
 
 // extractText returns searchable text for a file (empty if the type is not supported).
@@ -55,6 +65,9 @@ func extractText(path string) string {
 			text = extractZipXML(path, func(n string) bool { return n == "content.xml" })
 		case ext == ".doc" || ext == ".ppt" || ext == ".xls":
 			text = extractLegacyOffice(path)
+		case ext == ".rtf":
+			b, _ := os.ReadFile(path)
+			text = rtfText(b)
 		case ext == ".html" || ext == ".htm":
 			b, _ := os.ReadFile(path)
 			text = stripHTML(string(b))
@@ -200,7 +213,13 @@ func xmlText(r io.Reader, sb *strings.Builder) {
 	}
 }
 
-// extractLegacyOffice pulls readable UTF-16 text runs out of old .doc/.ppt/.xls files.
+// legacyNoise: names of internal streams, present in every old Office file.
+var legacyNoise = map[string]bool{"Root Entry": true, "WordDocument": true, "Workbook": true, "CompObj": true, "ObjectPool": true,
+	"SummaryInformation": true, "DocumentSummaryInformation": true, "PowerPoint Document": true, "Current User": true, "Pictures": true,
+	"1Table": true, "0Table": true, "Data": true}
+
+// extractLegacyOffice pulls readable text runs out of old .doc/.ppt/.xls files: UTF-16 (Arabic,
+// at even or odd positions) and 8-bit (how these programs store text that is only English).
 func extractLegacyOffice(path string) string {
 	b, err := os.ReadFile(path)
 	if err != nil {
@@ -208,34 +227,150 @@ func extractLegacyOffice(path string) string {
 	}
 	var sb strings.Builder
 	var run []rune
-	flush := func() {
+	flush := func(minLen int) {
 		letters := 0
 		for _, r := range run {
 			if unicode.IsLetter(r) {
 				letters++
 			}
 		}
-		if len(run) >= 4 && letters*2 >= len(run) {
-			sb.WriteString(string(run))
+		if s := strings.TrimSpace(string(run)); len(run) >= minLen && letters*3 >= len(run)*2 && !legacyNoise[s] {
+			sb.WriteString(s)
 			sb.WriteString("\n")
 		}
 		run = run[:0]
 	}
-	for i := 0; i+1 < len(b); i += 2 {
-		r := rune(binary.LittleEndian.Uint16(b[i:]))
-		ok := (r >= 0x20 && r < 0x7F) || (r >= 0x0600 && r <= 0x06FF) || (r >= 0xA0 && r < 0x250) || r == '\r'
-		if ok {
+	for start := 0; start < 2; start++ {
+		for i := start; i+1 < len(b) && sb.Len() <= maxTextBytes; i += 2 {
+			r := rune(binary.LittleEndian.Uint16(b[i:]))
 			if r == '\r' {
 				r = '\n'
 			}
-			run = append(run, r)
-		} else {
-			flush()
+			if (r >= 0x20 && r < 0x7F) || (r >= 0x0600 && r <= 0x06FF) || (r >= 0xA0 && r < 0x250 && r != 0x100) || r == '\n' { // 0x100 is the string header in .xls
+				run = append(run, r)
+			} else {
+				flush(4)
+			}
 		}
+		flush(4)
+	}
+	for _, c := range b {
 		if sb.Len() > maxTextBytes {
 			break
 		}
+		if c == '\r' {
+			c = '\n'
+		}
+		if (c >= 0x20 && c < 0x7F) || c == '\n' {
+			run = append(run, rune(c))
+		} else {
+			flush(8)
+		}
 	}
-	flush()
+	flush(8)
+	return sb.String()
+}
+
+// rtfSkip: RTF groups that hold formatting data, not text.
+var rtfSkip = map[string]bool{"fonttbl": true, "colortbl": true, "stylesheet": true, "info": true, "pict": true, "object": true,
+	"themedata": true, "colorschememapping": true, "latentstyles": true, "datastore": true, "listtable": true, "listoverridetable": true,
+	"generator": true, "xmlnstbl": true, "rsidtbl": true, "fldinst": true}
+
+// rtfText returns the text of an RTF document (Arabic is stored as \'xx or \uN codes).
+func rtfText(b []byte) string {
+	type group struct {
+		skip bool
+		uc   int
+	}
+	arabic := bytes.Contains(b, []byte("\\ansicpg1256")) || bytes.Contains(b, []byte("\\fcharset178"))
+	var sb strings.Builder
+	g, stack := group{uc: 1}, []group{}
+	char := func(c byte) string {
+		if arabic && c >= 0x80 {
+			return decodeCP1256([]byte{c})
+		}
+		return string(rune(c))
+	}
+	pending := 0 // fallback characters to ignore after \uN
+	emit := func(s string) {
+		if pending > 0 {
+			pending--
+		} else if !g.skip {
+			sb.WriteString(s)
+		}
+	}
+	for i := 0; i < len(b); {
+		c := b[i]
+		i++
+		switch {
+		case c == '{':
+			stack = append(stack, g)
+			pending = 0
+		case c == '}':
+			if len(stack) > 0 {
+				g, stack = stack[len(stack)-1], stack[:len(stack)-1]
+			}
+			pending = 0
+		case c == '\r' || c == '\n':
+		case c != '\\' || i >= len(b):
+			emit(char(c))
+		case b[i] == '\'':
+			if i+3 > len(b) {
+				return sb.String()
+			}
+			if v, err := strconv.ParseUint(string(b[i+1:i+3]), 16, 8); err == nil {
+				emit(char(byte(v)))
+			}
+			i += 3
+		case b[i] == '*':
+			g.skip = true
+			i++
+		case b[i] >= 'a' && b[i] <= 'z' || b[i] >= 'A' && b[i] <= 'Z':
+			j := i
+			for j < len(b) && (b[j] >= 'a' && b[j] <= 'z' || b[j] >= 'A' && b[j] <= 'Z') {
+				j++
+			}
+			word := string(b[i:j])
+			k := j
+			if k < len(b) && b[k] == '-' {
+				k++
+			}
+			for k < len(b) && b[k] >= '0' && b[k] <= '9' {
+				k++
+			}
+			n, _ := strconv.Atoi(string(b[j:k]))
+			if i = k; i < len(b) && b[i] == ' ' {
+				i++
+			}
+			switch {
+			case word == "bin": // raw bytes follow
+				if n > 0 {
+					i += min(n, len(b)-i)
+				}
+			case rtfSkip[word]:
+				g.skip = true
+			case word == "uc":
+				g.uc = n
+			case word == "u":
+				pending = 0
+				emit(string(rune(uint16(n))))
+				pending = g.uc
+			case word == "par" || word == "line" || word == "row" || word == "sect" || word == "page":
+				pending = 0
+				emit("\n")
+			case word == "tab" || word == "cell":
+				pending = 0
+				emit(" ")
+			}
+		default: // escaped symbol
+			switch b[i] {
+			case '~':
+				emit(" ")
+			case '\\', '{', '}':
+				emit(string(rune(b[i])))
+			}
+			i++
+		}
+	}
 	return sb.String()
 }

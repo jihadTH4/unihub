@@ -17,6 +17,7 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"io"
+	"math"
 	"os"
 	"regexp"
 	"sort"
@@ -826,6 +827,81 @@ type pdfFont struct {
 	toUni     map[uint32]string
 	twoByte   bool
 	simple    map[byte]rune
+	widths    map[uint32]float64 // glyph widths (1/1000 of the font size); nil = unknown
+	defWidth  float64
+}
+
+// loadWidths reads the glyph widths, used to tell a gap between words from glyphs that are only
+// positioned one by one.
+func (d *pdfDoc) loadWidths(fd pdfDict, f *pdfFont) {
+	num := func(o any) (float64, bool) { v, ok := d.resolve(o).(float64); return v, ok }
+	if arr, ok := d.resolve(fd["Widths"]).(pdfArray); ok {
+		first, _ := num(fd["FirstChar"])
+		unit := 1.0
+		if m, ok := d.resolve(fd["FontMatrix"]).(pdfArray); ok && len(m) == 6 { // Type 3 fonts have their own scale
+			a, _ := num(m[0])
+			unit = math.Abs(a) * 1000
+		}
+		f.widths = map[uint32]float64{}
+		for i, x := range arr {
+			if w, ok := num(x); ok {
+				f.widths[uint32(int(first)+i)] = w * unit
+			}
+		}
+		if desc := d.dict(fd["FontDescriptor"]); desc != nil {
+			f.defWidth, _ = num(desc["MissingWidth"])
+		}
+		return
+	}
+	enc, _ := d.resolve(fd["Encoding"]).(pdfName)
+	kids, _ := d.resolve(fd["DescendantFonts"]).(pdfArray)
+	if len(kids) == 0 || !strings.HasPrefix(string(enc), "Identity") {
+		return
+	}
+	kid := d.dict(kids[0])
+	if kid == nil {
+		return
+	}
+	f.widths, f.defWidth = map[uint32]float64{}, 1000
+	if dw, ok := num(kid["DW"]); ok {
+		f.defWidth = dw
+	}
+	arr, _ := d.resolve(kid["W"]).(pdfArray)
+	for i := 0; i+1 < len(arr); { // "c [w1 w2 …]" or "from to w"
+		c, _ := num(arr[i])
+		if list, ok := d.resolve(arr[i+1]).(pdfArray); ok {
+			for k, x := range list {
+				f.widths[uint32(int(c)+k)], _ = num(x)
+			}
+			i += 2
+			continue
+		}
+		if i+2 >= len(arr) {
+			break
+		}
+		to, _ := num(arr[i+1])
+		w, _ := num(arr[i+2])
+		for k := int(c); k <= int(to) && k-int(c) < 65536; k++ {
+			f.widths[uint32(k)] = w
+		}
+		i += 3
+	}
+}
+
+// measure returns the total width of a string and how many glyphs and spaces it has.
+func (f *pdfFont) measure(s []byte) (w float64, glyphs, spaces int, known bool) {
+	f.codes(s, func(code uint32, n int) {
+		cw, ok := f.widths[code]
+		if !ok {
+			cw = f.defWidth
+		}
+		w += cw
+		glyphs++
+		if n == 1 && code == 32 {
+			spaces++
+		}
+	})
+	return w, glyphs, spaces, f.widths != nil
 }
 
 func (d *pdfDoc) loadFont(o any, cache map[any]*pdfFont) *pdfFont {
@@ -841,6 +917,7 @@ func (d *pdfDoc) loadFont(o any, cache map[any]*pdfFont) *pdfFont {
 	if fd["Subtype"] == pdfName("Type0") {
 		f.twoByte = true
 	}
+	d.loadWidths(fd, f)
 	if s, ok := d.resolve(fd["ToUnicode"]).(*pdfStream); ok {
 		if data := d.decodeStream(s); data != nil {
 			parseCMap(data, f)
@@ -988,21 +1065,11 @@ func parseCMap(data []byte, f *pdfFont) {
 	}
 }
 
-func (f *pdfFont) decode(s []byte) string {
-	var sb strings.Builder
-	if f.simple != nil {
-		for _, c := range s {
-			if r, ok := f.simple[c]; ok {
-				sb.WriteRune(r)
-			} else if c >= 32 {
-				sb.WriteRune(rune(c))
-			}
-		}
-		return sb.String()
-	}
+// codes calls fn for every character code of a string (n = its length in bytes).
+func (f *pdfFont) codes(s []byte, fn func(code uint32, n int)) {
 	for i := 0; i < len(s); {
 		n := 1
-		if len(f.codespace) > 0 {
+		if f.simple == nil && len(f.codespace) > 0 {
 			n = 0
 			for _, cr := range f.codespace {
 				if i+cr.n <= len(s) {
@@ -1019,22 +1086,44 @@ func (f *pdfFont) decode(s []byte) string {
 					n = 2
 				}
 			}
-		} else if f.twoByte {
+		} else if f.simple == nil && f.twoByte {
 			n = 2
 		}
 		if i+n > len(s) {
 			break
 		}
-		code := beUint(s[i : i+n])
-		if u, ok := f.toUni[code]; ok {
-			sb.WriteString(u)
+		fn(beUint(s[i:i+n]), n)
+		i += n
+	}
+}
+
+func (f *pdfFont) decode(s []byte) string {
+	var sb strings.Builder
+	f.codes(s, func(code uint32, n int) {
+		if f.simple != nil {
+			if r, ok := f.simple[byte(code)]; ok {
+				sb.WriteRune(r)
+			} else if code >= 32 {
+				sb.WriteRune(rune(code))
+			}
+		} else if u, ok := f.toUni[code]; ok {
+			sb.WriteString(markCluster(u))
 		} else if n == 1 && code >= 32 && code < 127 && len(f.toUni) == 0 {
 			sb.WriteByte(byte(code))
 		}
-		i += n
-	}
+	})
 	return sb.String()
 }
+
+// pdfMat is a PDF transformation matrix [a b c d e f].
+type pdfMat [6]float64
+
+func (m pdfMat) mul(n pdfMat) pdfMat {
+	return pdfMat{m[0]*n[0] + m[1]*n[2], m[0]*n[1] + m[1]*n[3], m[2]*n[0] + m[3]*n[2], m[2]*n[1] + m[3]*n[3],
+		m[4]*n[0] + m[5]*n[2] + n[4], m[4]*n[1] + m[5]*n[3] + n[5]}
+}
+
+var pdfIdent = pdfMat{1, 0, 0, 1, 0, 0}
 
 // ---------------- pages & content ----------------
 
@@ -1042,9 +1131,11 @@ type textState struct {
 	d     *pdfDoc
 	sb    *strings.Builder
 	fonts map[any]*pdfFont
-	lastY float64
-	haveY bool
 	depth int
+	ctm   pdfMat
+	// the last piece of text: from start to end along line (page units); known = widths are known
+	start, end, line   float64
+	known, have, moved bool
 }
 
 func (d *pdfDoc) pages() []pdfDict {
@@ -1129,14 +1220,14 @@ func extractPDF(path string) string {
 				}
 			}
 		}
-		ts.haveY = false
+		ts.have, ts.ctm = false, pdfIdent
 		ts.run(content, res)
 		sb.WriteString("\n\n")
 		if sb.Len() > maxTextBytes {
 			break
 		}
 	}
-	return fixArabicOrder(foldPresentation(sb.String()))
+	return fixArabicOrder(foldPresentation(markLigatures(sb.String())))
 }
 
 func (ts *textState) run(content []byte, res pdfDict) {
@@ -1161,11 +1252,46 @@ func (ts *textState) run(content []byte, res pdfDict) {
 			ts.sb.WriteByte(' ')
 		}
 	}
+	tm, tlm, ctm := pdfIdent, pdfIdent, ts.ctm
+	var saved []pdfMat
+	size, leading, charSp, wordSp, scale := 1.0, 0.0, 0.0, 0.0, 1.0
+	move := func(x, y float64) {
+		tlm = pdfMat{1, 0, 0, 1, x, y}.mul(tlm)
+		tm = tlm
+		ts.moved = true
+	}
+	advance := func(x float64) { tm = pdfMat{1, 0, 0, 1, x, 0}.mul(tm) }
 	show := func(s pdfStr) {
 		if font == nil {
 			font = &pdfFont{simple: map[byte]rune{}}
 		}
-		ts.sb.WriteString(font.decode(s))
+		text := font.decode(s)
+		w, glyphs, spaces, known := font.measure(s)
+		w = (w/1000*size + float64(glyphs)*charSp + float64(spaces)*wordSp) * scale
+		// position along the writing direction and across it (the line)
+		m := tm.mul(ctm)
+		unit := math.Hypot(m[0], m[1])
+		if unit == 0 {
+			unit = 1
+		}
+		start := (m[4]*m[0] + m[5]*m[1]) / unit
+		line := (m[5]*m[0] - m[4]*m[1]) / unit
+		end := start + w*unit
+		em := math.Abs(size) * unit
+		if ts.moved && ts.have {
+			near := func(a, b float64) bool { return math.Abs(a-b) < 0.15*em }
+			switch {
+			case math.Abs(line-ts.line) > 0.3*em:
+				newline()
+			case known && ts.known && (near(start, ts.end) || near(end, ts.start) && strings.ContainsFunc(foldPresentation(text), isArabic)):
+				// glyphs of one word placed separately
+			case start != ts.start || known != ts.known:
+				space()
+			}
+		}
+		ts.sb.WriteString(text)
+		ts.start, ts.end, ts.line, ts.known, ts.have, ts.moved = start, end, line, known, true, false
+		advance(w)
 	}
 	num := func(i int) float64 {
 		if i < 0 || i >= len(ops) {
@@ -1194,10 +1320,12 @@ func (ts *textState) run(content []byte, res pdfDict) {
 				if n, ok := ops[len(ops)-2].(pdfName); ok && fontsDict != nil {
 					font = d.loadFont(fontsDict[string(n)], ts.fonts)
 				}
+				size = num(len(ops) - 1)
 			}
 		case "Tj", "'", "\"":
 			if kw != "Tj" {
 				newline()
+				move(0, -leading)
 			}
 			if len(ops) > 0 {
 				if s, ok := ops[len(ops)-1].(pdfStr); ok {
@@ -1215,32 +1343,52 @@ func (ts *textState) run(content []byte, res pdfDict) {
 							if v < -180 {
 								space()
 							}
+							advance(-v / 1000 * size * scale)
 						}
 					}
 				}
 			}
+		case "q":
+			if len(saved) < 1000 {
+				saved = append(saved, ctm)
+			}
+		case "Q":
+			if len(saved) > 0 {
+				ctm, saved = saved[len(saved)-1], saved[:len(saved)-1]
+			}
+		case "cm":
+			if len(ops) >= 6 {
+				ctm = pdfMat{num(len(ops) - 6), num(len(ops) - 5), num(len(ops) - 4), num(len(ops) - 3), num(len(ops) - 2), num(len(ops) - 1)}.mul(ctm)
+			}
+		case "BT":
+			tm, tlm = pdfIdent, pdfIdent
+			ts.moved = true
+		case "TL":
+			leading = num(len(ops) - 1)
+		case "Tc":
+			charSp = num(len(ops) - 1)
+		case "Tw":
+			wordSp = num(len(ops) - 1)
+		case "Tz":
+			scale = num(len(ops)-1) / 100
 		case "Td", "TD":
 			if len(ops) >= 2 {
-				if num(len(ops)-1) != 0 {
-					newline()
-				} else if num(len(ops)-2) > 0 {
-					space()
+				if kw == "TD" {
+					leading = -num(len(ops) - 1)
 				}
+				move(num(len(ops)-2), num(len(ops)-1))
 			}
 		case "Tm":
 			if len(ops) >= 6 {
-				y := num(len(ops) - 1)
-				if ts.haveY && abs(int(y-ts.lastY)) > 1 {
-					newline()
-				} else {
-					space()
-				}
-				ts.lastY, ts.haveY = y, true
+				tlm = pdfMat{num(len(ops) - 6), num(len(ops) - 5), num(len(ops) - 4), num(len(ops) - 3), num(len(ops) - 2), num(len(ops) - 1)}
+				tm = tlm
+				ts.moved = true
 			}
 		case "T*":
-			newline()
-		case "ET":
-			space()
+			if leading == 0 {
+				newline()
+			}
+			move(0, -leading)
 		case "Do":
 			if len(ops) > 0 && xobjs != nil {
 				if n, ok := ops[len(ops)-1].(pdfName); ok {
@@ -1249,9 +1397,19 @@ func (ts *textState) run(content []byte, res pdfDict) {
 						if sub == nil {
 							sub = res
 						}
+						outer := ts.ctm
+						ts.ctm = ctm
+						if arr, ok := d.resolve(s.Dict["Matrix"]).(pdfArray); ok && len(arr) == 6 {
+							var m pdfMat
+							for i, x := range arr {
+								m[i], _ = d.resolve(x).(float64)
+							}
+							ts.ctm = m.mul(ctm)
+						}
 						ts.depth++
 						ts.run(d.decodeStream(s), sub)
 						ts.depth--
+						ts.ctm = outer
 					}
 				}
 			}

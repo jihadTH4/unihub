@@ -332,9 +332,10 @@ async function refresh() {
     $("#sync-line").textContent = S.linked ? "آخر مزامنة " + ago(S.lastSync) : "غير مربوط";
   }
   const ix = S.index;
-  $("#index-line").textContent = ix.running ? `فهرسة ${ix.done} من ${ix.total}` : `${ix.docs.toLocaleString("en")} ملف جاهز للبحث`;
+  $("#index-line").textContent = ix.running ? `فهرسة ${ix.done} من ${ix.total}` : `${ix.text.toLocaleString("en")} ملف جاهز للبحث`;
   $("#btn-sync").disabled = sy.running || !S.linked;
   $("#btn-sync").classList.toggle("spinning", sy.running);
+  if (current === "search") listChanged();
   renderNavLinks();
   renderBanners();
   if (S.update.justUpdated && !$("#modal").dataset.shown) showWhatsNew();
@@ -624,7 +625,7 @@ views.home = () => {
   <div class="stats">
     ${statLink("assignments", "tasks", "amber", pending, "واجب بانتظار التسليم")}
     ${statLink("courses", "book", "blue", (S.courses || []).length, "مادة دراسية")}
-    ${statLink("search", "search", "teal", S.index.docs.toLocaleString("en"), "ملف قابل للبحث")}
+    ${statLink("search", "search", "teal", S.index.text.toLocaleString("en"), "ملف قابل للبحث")}
     ${statLink("notifications", "bell", "pink", S.newNotif || 0, "إشعار جديد")}
   </div>
   ${gpaCards()}
@@ -1239,6 +1240,7 @@ views.notifications = () => head("الإشعارات", "إشعارات المو�
 /* ================= search ================= */
 let sFilter = { type: "", course: "" };
 let sSel = 0, sTimer = null, sSeq = 0;
+let sOnly = "text", sLimit = 100, sShown = -1; // the list shown while the search box is empty
 
 views.search = (v, fresh) => {
   if (!fresh && $("#results", v)) return;
@@ -1246,9 +1248,13 @@ views.search = (v, fresh) => {
   v.innerHTML = head("البحث", "يبحث في أسماء الملفات وداخل محتواها، بالعربي والإنجليزي") + `
     <div class="filters"><div class="seg">${types.map(([k, t, i]) => `<button class="${sFilter.type === k ? "on" : ""}" data-type="${k}">${ic(i)}${t}</button>`).join("")}</div>
       <select id="s-course" class="in"><option value="">كل المواد</option></select><span class="spacer"></span><span id="s-info" class="res-info"></span></div>
-    <div class="card"><div id="results" class="list">${empty("search", "اكتب في مربع البحث: اسم ملف، أو كلمة داخل المحاضرة<br><span class='small desk-only'>الأسهم للتنقل · Enter للفتح · Ctrl+Enter لإظهار المجلد</span>")}</div></div>`;
+    <div id="s-lists" class="s-lists hide"><div class="seg"><button data-only="text">${ic("search")}قابلة للبحث في محتواها <b></b></button><button data-only="name">${ic("file")}بالاسم فقط <b></b></button></div><p class="muted small" id="s-hint"></p></div>
+    <div class="card"><div id="results" class="list">${empty("refresh", "جارٍ التحميل…")}</div></div>`;
+  $$("[data-only]", v).forEach((b) => b.addEventListener("click", () => { sOnly = b.dataset.only; sLimit = 100; doSearch(); }));
+  $("#results", v).addEventListener("click", (e) => { if (e.target.closest("#s-more")) { sLimit += 200; browseFiles(true); } });
+  sLimit = 100;
   $$("[data-type]", v).forEach((b) => b.addEventListener("click", () => {
-    sFilter.type = b.dataset.type;
+    sFilter.type = b.dataset.type; sLimit = 100;
     $$("[data-type]", v).forEach((x) => x.classList.toggle("on", x === b));
     doSearch();
   }));
@@ -1256,16 +1262,53 @@ views.search = (v, fresh) => {
     const sel = $("#s-course", v);
     if (!sel) return;
     sel.innerHTML += cs.map((c) => `<option ${c === sFilter.course ? "selected" : ""}>${esc(c)}</option>`).join("");
-    sel.addEventListener("change", () => { sFilter.course = sel.value; doSearch(); });
+    sel.addEventListener("change", () => { sFilter.course = sel.value; sLimit = 100; doSearch(); });
   });
-  if ($("#q").value.trim()) doSearch();
+  doSearch();
 };
+
+// the files themselves, listed while nothing is typed: content searchable, or name only (with the reason)
+async function browseFiles(keep) {
+  const seq = ++sSeq, st = S.index.rev;
+  let d;
+  try { d = await api(`/api/searchable?only=${sOnly}&limit=${sLimit}&type=${sFilter.type}&course=${encodeURIComponent(sFilter.course)}`); }
+  catch (e) { if (seq === sSeq && $("#results")) $("#results").innerHTML = errView(e); return; }
+  const box = $("#results");
+  if (seq !== sSeq || !box) return;
+  sShown = st;
+  if (!keep) sSel = -1; // Enter in an empty search box must not open a file
+  $("#s-lists").classList.remove("hide");
+  $$("#s-lists [data-only]").forEach((b) => {
+    b.classList.toggle("on", b.dataset.only === sOnly);
+    $("b", b).textContent = d[b.dataset.only].toLocaleString("en");
+  });
+  $("#s-hint").textContent = sOnly === "text" ? "قرأ البرنامج النص داخل هذه الملفات، فأي كلمة تكتبها في مربع البحث يبحث عنها داخلها."
+    : "لا يوجد في هذه الملفات نص يمكن قراءته، فتظهر في البحث عندما تكتب كلمة من اسمها أو اسم مادتها.";
+  $("#s-info").textContent = S.index.running ? `جارٍ قراءة الملفات: ${S.index.done} من ${S.index.total}` : "";
+  const filtered = sFilter.type || sFilter.course;
+  const none = S.index.running ? "جارٍ قراءة ملفاتك، ستظهر هنا بعد قليل"
+    : filtered ? "لا توجد ملفات هنا بهذا النوع أو المادة"
+    : sOnly === "name" && d.text ? "كل ملفاتك قابلة للبحث في محتواها"
+    : "لا توجد ملفات بعد<br><span class='small'>زامن المودل، أو أضف مجلداتك القديمة من الإعدادات</span>";
+  box.innerHTML = d.hits.map((h, i) => {
+    const row = fileRow(h, { showCourse: true, extra: h.why ? `<div class="meta s-why">${ic("info")}${esc(h.why)}</div>` : "" });
+    return i === sSel ? row.replace('class="item', 'class="item sel') : row;
+  }).join("") + (d.total > d.hits.length ? `<div class="s-more"><button class="btn" id="s-more">${ic("chev-down")}عرض المزيد (${(d.total - d.hits.length).toLocaleString("en")})</button></div>` : "")
+    || empty("search", none);
+}
+
+// a finished sync or scan changes the list: refresh it without moving the page
+function listChanged() {
+  if (!$("#results") || $("#q").value.trim() || PTR.down) return;
+  if (sShown !== S.index.rev || S.index.running || $("#s-info").textContent) browseFiles(true);
+}
 
 async function doSearch() {
   const q = $("#q").value.trim();
   const box = $("#results");
   if (!box) return;
-  if (!q) { box.innerHTML = empty("search", "اكتب كلمة للبحث"); $("#s-info").textContent = ""; return; }
+  if (!q) return browseFiles();
+  $("#s-lists").classList.add("hide");
   const seq = ++sSeq;
   let d;
   try { d = await api(`/api/search?q=${encodeURIComponent(q)}&type=${sFilter.type}&course=${encodeURIComponent(sFilter.course)}`); }
@@ -1299,7 +1342,7 @@ $("#q").addEventListener("keydown", (e) => {
   if (e.key === "ArrowDown" || e.key === "ArrowUp") {
     e.preventDefault();
     if (!hits.length) return;
-    sSel = (sSel + (e.key === "ArrowDown" ? 1 : -1) + hits.length) % hits.length;
+    sSel = sSel < 0 ? (e.key === "ArrowDown" ? 0 : hits.length - 1) : (sSel + (e.key === "ArrowDown" ? 1 : -1) + hits.length) % hits.length;
     hits.forEach((h, i) => h.classList.toggle("sel", i === sSel));
     hits[sSel].scrollIntoView({ block: "nearest" });
   } else if (e.key === "Enter" && hits[sSel]) {
@@ -1713,7 +1756,7 @@ views.settings = (v) => {
       </div>
       <div class="acc-stats">
         <div><b>${(S.courses || []).length}</b><span>مادة</span></div>
-        <div><b>${S.index.docs.toLocaleString("en")}</b><span>ملف مفهرس</span></div>
+        <div><b>${S.index.text.toLocaleString("en")}</b><span>ملف قابل للبحث</span></div>
         <div><b>${S.lastSync ? ago(S.lastSync) : "—"}</b><span>آخر مزامنة</span></div>
       </div>
       <div class="row wrap"><button class="btn light" id="relink">${ic("link")}${S.linked ? "تغيير الحساب" : "ربط الحساب"}</button>

@@ -389,6 +389,15 @@ func newServer(port int) http.Handler {
 		writeJSON(w, map[string]any{"hits": hits, "total": total, "ms": float64(time.Since(t0).Microseconds()) / 1000})
 	})
 
+	mux.HandleFunc("/api/searchable", func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		limit, _ := strconv.Atoi(q.Get("limit"))
+		if limit <= 0 {
+			limit = 100
+		}
+		writeJSON(w, indexer.Browse(q.Get("course"), q.Get("type"), q.Get("only") == "name", limit))
+	})
+
 	mux.HandleFunc("/api/courses-index", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, indexer.Courses())
 	})

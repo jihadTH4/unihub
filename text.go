@@ -1,6 +1,7 @@
 package main
 
 import (
+	"slices"
 	"strings"
 	"unicode"
 )
@@ -159,30 +160,115 @@ func splitAlnum(tok string) []string {
 	return parts
 }
 
-// fixArabicOrder detects PDFs that store Arabic in visual (reversed) order and fixes them.
-func fixArabicOrder(text string) string {
-	starts, ends := 0, 0
-	for _, w := range strings.Fields(normalizeText(text)) {
+// One PDF glyph can stand for several letters (the lam-alef ligature «لا»). Those letters are in
+// reading order even when the glyphs around them are stored reversed, so they are wrapped in
+// private markers until fixArabicOrder has decided the direction.
+const (
+	clusterOpen  = '\uE001'
+	clusterClose = '\uE002'
+)
+
+func markCluster(u string) string {
+	r := []rune(u)
+	if len(r) < 2 || !isArabic(r[0]) {
+		return u
+	}
+	return string(clusterOpen) + u + string(clusterClose)
+}
+
+func markLigatures(s string) string {
+	if !strings.ContainsFunc(s, func(r rune) bool { return r >= 0xFEF5 && r <= 0xFEFC }) {
+		return s
+	}
+	var b strings.Builder
+	for _, r := range s {
+		if r >= 0xFEF5 && r <= 0xFEFC {
+			b.WriteRune(clusterOpen)
+			b.WriteRune(r)
+			b.WriteRune(clusterClose)
+		} else {
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
+}
+
+// resolveClusters removes the markers; flip reverses the letters inside them.
+func resolveClusters(s string, flip bool) string {
+	if !strings.ContainsRune(s, clusterOpen) {
+		return s
+	}
+	var b strings.Builder
+	var in []rune
+	open := false
+	for _, r := range s {
+		switch {
+		case r == clusterOpen:
+			open, in = true, in[:0]
+		case r == clusterClose:
+			if flip {
+				slices.Reverse(in)
+			}
+			b.WriteString(string(in))
+			open, in = false, in[:0]
+		case open:
+			in = append(in, r)
+		default:
+			b.WriteRune(r)
+		}
+	}
+	b.WriteString(string(in))
+	return b.String()
+}
+
+// arabicCommon: very frequent words that mean nothing when reversed.
+var arabicCommon = map[string]bool{"في": true, "من": true, "إلى": true, "على": true, "هذا": true, "هذه": true, "التي": true,
+	"الذي": true, "أو": true, "هي": true, "هو": true, "عن": true, "أن": true, "بين": true}
+
+// arabicScore says how much the text looks like Arabic in reading order: words start with «ال»
+// and end with «ة»/«ى», and never start with «ة»/«ى». «ال» counts less: correct words such as
+// «مثلا» look like it when reversed.
+func arabicScore(text string) int {
+	n := 0
+	for _, w := range strings.FieldsFunc(text, func(r rune) bool { return !isWordRune(r) && !(r >= 0x064B && r <= 0x065F) }) {
+		if arabicCommon[w] {
+			n += 2
+		}
 		r := []rune(w)
 		if len(r) < 3 || !isArabic(r[0]) {
 			continue
 		}
+		last := r[len(r)-1]
 		if r[0] == 'ا' && r[1] == 'ل' {
-			starts++
+			n++
 		}
-		if r[len(r)-1] == 'ا' && r[len(r)-2] == 'ل' {
-			ends++
+		if last == 'ة' || last == 'ى' {
+			n += 2
+		}
+		if r[0] == 'ة' || r[0] == 'ى' {
+			n -= 2
 		}
 	}
-	if ends < 5 || ends < starts*2 {
-		return text
-	}
-	lines := strings.Split(text, "\n")
+	return n
+}
+
+// fixArabicOrder detects PDFs that store Arabic in visual (reversed) order and fixes them.
+func fixArabicOrder(text string) string {
+	plain := resolveClusters(text, false)
+	lines := strings.Split(resolveClusters(text, true), "\n")
 	for i, line := range lines {
 		lines[i] = reverseVisualLine(line)
 	}
-	return strings.Join(lines, "\n")
+	fixed := strings.Join(lines, "\n")
+	was, now := arabicScore(plain), arabicScore(fixed)
+	if now >= was+4 || (was == 0 && now >= 2) { // a slide may have only a title
+		return fixed
+	}
+	return plain
 }
+
+// isArabicDigit: numbers run left to right even inside Arabic text.
+func isArabicDigit(r rune) bool { return (r >= 0x0660 && r <= 0x0669) || (r >= 0x06F0 && r <= 0x06F9) }
 
 func reverseVisualLine(line string) string {
 	r := []rune(line)
@@ -199,11 +285,12 @@ func reverseVisualLine(line string) string {
 	for i, j := 0, len(r)-1; i < j; i, j = i+1, j-1 {
 		r[i], r[j] = r[j], r[i]
 	}
+	ltr := func(c rune) bool { return (!isArabic(c) || isArabicDigit(c)) && !unicode.IsSpace(c) }
 	// put Latin words, numbers and symbols back in reading order
 	for i := 0; i < len(r); {
-		if !isArabic(r[i]) && !unicode.IsSpace(r[i]) {
+		if ltr(r[i]) {
 			j := i
-			for j < len(r) && !isArabic(r[j]) && !unicode.IsSpace(r[j]) {
+			for j < len(r) && ltr(r[j]) {
 				j++
 			}
 			for a, b := i, j-1; a < b; a, b = a+1, b-1 {

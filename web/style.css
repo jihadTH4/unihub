@@ -384,6 +384,9 @@ select.in { cursor: pointer; }
 /* search */
 .filters { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin-bottom: 16px; }
 .filters select.in { width: auto; padding: 7px 12px; font-size: 13px; }
+.s-lists { margin: -4px 0 14px; } .s-lists p { margin: 8px 4px 0; }
+.s-lists .seg button b { font-weight: 700; color: var(--muted); } .s-lists .seg button.on b { color: var(--teal); }
+.s-why .icon { width: 13px; height: 13px; } .s-more { text-align: center; padding: 14px 0 4px; }
 .snip { color: var(--ink-2); font-size: 13.5px; margin-top: 5px; overflow-wrap: anywhere; line-height: 1.75; }
 mark { background: var(--mark); color: inherit; border-radius: 4px; padding: 0 2px; }
 .res-info { color: var(--muted); font-size: 12.5px; }
